@@ -1,21 +1,17 @@
 {#
   Daftar lowongan — design system §4, PRD-F02 R-F02-01.
 
+  Filter menerapkan dirinya sendiri: memilih opsi langsung memperbarui daftar
+  hasil lewat fetch, tanpa tombol "Terapkan" dan tanpa memuat ulang halaman.
+  Tanpa JavaScript form tetap mengirim GET biasa, jadi tidak ada jalan buntu.
+
   Kontrak template (PRD-F02 §4.1): items, meta, filters, options, is_loading.
-  Route menyiapkan tautan toggle filter (options.*.href) sehingga chip dapat
-  menghapus filter yang aktif tanpa template perlu tahu aturannya.
 #}
 {% extends "base.html" %}
 
-{% from "components/job_card.html" import job_card %}
-{% from "components/filter_chip.html" import sort_control %}
 {% from "components/search_field.html" import search_field %}
-{% from "components/pagination.html" import pagination %}
-{% from "components/empty_state.html" import empty_state %}
-{% from "components/skeleton_card.html" import skeleton_card %}
 {% from "components/icons.html" import icon_arrow_out %}
 {% from "components/skill_panel.html" import skill_panel %}
-{% from "components/alert_banner.html" import alert_banner %}
 
 {% block title %}{{ meta.total }} Lowongan — KarirLens{% endblock %}
 
@@ -33,15 +29,11 @@
 
     {# ── Bar filter ────────────────────────────────────────────────────────
        Satu tombol per dimensi, membuka dropdown berisi pilihan (pola Dealls).
-       Memakai <details>/<summary> native: buka-tutup, Escape, dan fokus
-       ditangani peramban tanpa JavaScript. Sebelumnya satu modal berisi semua
-       fieldset, sehingga pengguna harus membuka jendela hanya untuk melihat
-       satu pilihan.
-
-       Isinya opsi yang benar-benar ada di database: kota dari kolom `location`,
-       sumber dari tabel `sources`, tipe kerja dari nilai yang dipakai data. #}
+       Setiap dropdown berjudul dimensinya sendiri dan menampilkan "Reset" saat
+       dimensi itu punya pilihan aktif — reset per dimensi, bukan semua
+       sekaligus. Tidak ada tombol "Terapkan": perubahan langsung dimuat. #}
     <form class="filter-bar" id="filter-panel" method="get" action="{{ url_for('jobs.index') }}"
-          role="search" aria-label="Filter lowongan">
+          role="search" aria-label="Filter lowongan" data-filter-form>
       {%- if filters.q %}
         <input type="hidden" name="q" value="{{ filters.q }}">
       {%- endif %}
@@ -53,26 +45,42 @@
         "category": filters.category|length,
       } -%}
 
-      <details class="filter-drop">
-        <summary>Kota{% if jumlah.city %} · {{ jumlah.city }}{% endif %}</summary>
+      <details class="filter-drop" data-dimension="city">
+        <summary>Kota<span data-count-for="city">{% if jumlah.city %} · {{ jumlah.city }}{% endif %}</span></summary>
         <div class="filter-drop-panel">
+          <div class="filter-drop-head">
+            <h3>Kota</h3>
+            <button type="button" class="filter-reset" data-reset="city"
+                    {%- if not jumlah.city %} hidden{% endif %}>Reset</button>
+          </div>
           {%- if options.cities -%}
+            {# Daftar kota berisi puluhan nilai, jadi diberi kotak saring.
+               Memilih "Surabaya" dari 60 baris dengan menggulir lebih lambat
+               daripada mengetik tiga huruf. #}
+            <input type="search" class="filter-search" data-filter-search="city"
+                   placeholder="Cari kota…" aria-label="Cari kota">
             {%- for chip in options.cities -%}
-              <label class="filter-option">
+              <label class="filter-option" data-label="{{ chip.label|lower }}">
                 <input type="checkbox" name="city" value="{{ chip.value }}"
                        {%- if chip.active %} checked{% endif %}>
                 <span>{{ chip.label }}</span>
               </label>
             {%- endfor -%}
+            <p class="field-hint" data-filter-empty="city" hidden>Tidak ada kota yang cocok.</p>
           {%- else -%}
             <p class="field-hint">Belum ada data lokasi.</p>
           {%- endif -%}
         </div>
       </details>
 
-      <details class="filter-drop">
-        <summary>Tipe kerja{% if jumlah.employment_type %} · {{ jumlah.employment_type }}{% endif %}</summary>
+      <details class="filter-drop" data-dimension="employment_type">
+        <summary>Tipe kerja<span data-count-for="employment_type">{% if jumlah.employment_type %} · {{ jumlah.employment_type }}{% endif %}</span></summary>
         <div class="filter-drop-panel">
+          <div class="filter-drop-head">
+            <h3>Tipe kerja</h3>
+            <button type="button" class="filter-reset" data-reset="employment_type"
+                    {%- if not jumlah.employment_type %} hidden{% endif %}>Reset</button>
+          </div>
           {%- for chip in options.employment_types -%}
             <label class="filter-option">
               <input type="checkbox" name="employment_type" value="{{ chip.value }}"
@@ -83,9 +91,14 @@
         </div>
       </details>
 
-      <details class="filter-drop">
-        <summary>Sumber{% if jumlah.source %} · {{ jumlah.source }}{% endif %}</summary>
+      <details class="filter-drop" data-dimension="source">
+        <summary>Sumber<span data-count-for="source">{% if jumlah.source %} · {{ jumlah.source }}{% endif %}</span></summary>
         <div class="filter-drop-panel">
+          <div class="filter-drop-head">
+            <h3>Sumber</h3>
+            <button type="button" class="filter-reset" data-reset="source"
+                    {%- if not jumlah.source %} hidden{% endif %}>Reset</button>
+          </div>
           {%- for chip in options.sources -%}
             <label class="filter-option">
               <input type="checkbox" name="source" value="{{ chip.value }}"
@@ -100,9 +113,14 @@
         {# Kategori adalah hasil clustering (PRD-05). Nilainya `cluster_id`,
            bukan label: label seperti "Data & Ai & Python" tidak akan cocok
            sebagai kata kunci pencarian. #}
-        <details class="filter-drop">
-          <summary>Kategori{% if jumlah.category %} · {{ jumlah.category }}{% endif %}</summary>
+        <details class="filter-drop" data-dimension="category">
+          <summary>Kategori<span data-count-for="category">{% if jumlah.category %} · {{ jumlah.category }}{% endif %}</span></summary>
           <div class="filter-drop-panel">
+            <div class="filter-drop-head">
+              <h3>Kategori</h3>
+              <button type="button" class="filter-reset" data-reset="category"
+                      {%- if not jumlah.category %} hidden{% endif %}>Reset</button>
+            </div>
             {%- for chip in options.categories -%}
               <label class="filter-option">
                 <input type="checkbox" name="category" value="{{ chip.value }}"
@@ -114,27 +132,38 @@
         </details>
       {%- endif -%}
 
-      <details class="filter-drop filter-drop-sort">
+      <details class="filter-drop filter-drop-sort" data-dimension="sort">
         <summary>Urutkan</summary>
         <div class="filter-drop-panel">
-          {# Opsi langsung, tanpa label "Urutkan" kedua: dropdown-nya sendiri
-             sudah berjudul Urutkan, dan label di dalamnya membuat dua judul
-             untuk satu kontrol. #}
-          <label class="sr-only" for="sort">Urutkan hasil</label>
-          <select id="sort" name="sort" class="select select-block">
-            <option value="posted_desc" {% if filters.sort == "posted_desc" %}selected{% endif %}>Terbaru</option>
-            <option value="posted_asc" {% if filters.sort == "posted_asc" %}selected{% endif %}>Terlama</option>
-            <option value="relevance" {% if filters.sort == "relevance" %}selected{% endif %}>Relevansi</option>
-          </select>
+          <div class="filter-drop-head">
+            <h3>Urutkan</h3>
+            <button type="button" class="filter-reset" data-reset="sort"
+                    {%- if filters.sort == 'posted_desc' %} hidden{% endif %}>Reset</button>
+          </div>
+          {# Radio langsung, bukan <select> di dalam dropdown: dropdown sudah
+             menjadi pemilihnya sendiri, dan menaruh select di dalamnya membuat
+             dua kontrol bertumpuk untuk satu pilihan. #}
+          <label class="filter-option">
+            <input type="radio" name="sort" value="posted_desc"
+                   {%- if filters.sort == 'posted_desc' %} checked{% endif %}>
+            <span>Terbaru</span>
+          </label>
+          <label class="filter-option">
+            <input type="radio" name="sort" value="posted_asc"
+                   {%- if filters.sort == 'posted_asc' %} checked{% endif %}>
+            <span>Terlama</span>
+          </label>
+          <label class="filter-option">
+            <input type="radio" name="sort" value="relevance"
+                   {%- if filters.sort == 'relevance' %} checked{% endif %}>
+            <span>Relevansi</span>
+          </label>
         </div>
       </details>
 
-      {# "Cocokkan otomatis" berdiri SENDIRI di samping dropdown, bukan di
-         dalamnya: ia tidak mengurutkan berdasarkan pilihan di dropdown, ia
-         menggantinya. Menaruhnya di dalam panel membuat pengguna mengira ia
-         sub-opsi dari "Terbaru". Tanpa skill terkonfirmasi, pilihannya tidak
-         ditawarkan — menampilkannya hanya menjanjikan hasil yang tidak dapat
-         dihitung. #}
+      {# "Cocokkan otomatis" berdiri SENDIRI di samping dropdown: ia menggantikan
+         pengurutan, bukan sub-opsi dari salah satu pilihannya. Tanpa skill
+         terkonfirmasi, pilihannya tidak ditawarkan. #}
       {%- if current_skills -%}
         <label class="switch filter-switch" for="smart-match">
           <input type="checkbox" id="smart-match" name="smart" value="1"
@@ -144,84 +173,18 @@
         </label>
       {%- endif -%}
 
-      <div class="filter-actions">
-        <button class="btn btn-primary btn-sm" type="submit">Terapkan</button>
-        {%- if active_count -%}
-          <a class="btn btn-ghost btn-sm" href="{{ url_for('jobs.index') }}">Hapus semua</a>
-        {%- endif -%}
-      </div>
+      {%- if active_count -%}
+        <button type="button" class="btn btn-ghost btn-sm filter-clear" data-reset-all>
+          Hapus semua
+        </button>
+      {%- endif -%}
     </form>
 
-    {# ── Filter yang sedang aktif ──────────────────────────────────────────
-       Hanya chip aktif yang ditampilkan di sini; sisanya ada di panel. Tanpa
-       ini, baris chip berisi 28 kota akan mendorong hasil ke bawah layar. #}
-    {%- if active_count -%}
-      <div class="filters active-filters">
-        {%- for chip in options.cities if chip.active -%}
-          <a class="chip" href="{{ chip.href }}" aria-pressed="true"
-             data-filter="city" data-value="{{ chip.value }}"
-             title="Hapus filter {{ chip.label }}">
-            {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
-          </a>
-        {%- endfor -%}
-        {%- for chip in options.employment_types if chip.active -%}
-          <a class="chip" href="{{ chip.href }}" aria-pressed="true"
-             data-filter="employment_type" data-value="{{ chip.value }}"
-             title="Hapus filter {{ chip.label }}">
-            {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
-          </a>
-        {%- endfor -%}
-        {%- for chip in options.sources if chip.active -%}
-          <a class="chip" href="{{ chip.href }}" aria-pressed="true"
-             data-filter="source" data-value="{{ chip.value }}"
-             title="Hapus filter {{ chip.label }}">
-            {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
-          </a>
-        {%- endfor -%}
-        {%- for chip in options.categories if chip.active -%}
-          <a class="chip" href="{{ chip.href }}" aria-pressed="true"
-             data-filter="category" data-value="{{ chip.value }}"
-             title="Hapus filter {{ chip.label }}">
-            {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
-          </a>
-        {%- endfor -%}
-      </div>
-    {%- endif -%}
-
-    {# ── Hasil ──────────────────────────────────────────────────────────── #}
-    <div class="section-head">
-      <h2>{{ meta.total }} Lowongan</h2>
-      <span class="sub">Dari Dealls, Kalibrr, dan Remotive</span>
+    {# Hasil dipisah ke fragmen agar dapat diganti tanpa memuat ulang halaman.
+       `aria-live` memberi tahu pembaca layar bahwa isinya berubah. #}
+    <div id="results" aria-live="polite">
+      {% include "jobs/_results.html" %}
     </div>
-
-    {%- if is_error -%}
-      {{ alert_banner(
-           "<b>Data lowongan gagal dimuat.</b> Sumber mungkin sedang tidak dapat diakses. Coba muat ulang halaman.",
-           "error", html=true) }}
-      <p>
-        <a class="btn btn-line" href="{{ url_for('preview.jobs') }}">Muat ulang</a>
-      </p>
-    {%- elif is_loading -%}
-      <div class="cards" aria-busy="true">
-        {%- for _ in range(meta.per_page) -%}{{ skeleton_card() }}{%- endfor -%}
-      </div>
-    {%- elif items -%}
-      <div class="cards">
-        {%- for job in items -%}
-          {# Badge kecocokan hanya dirender saat "cocokkan otomatis" aktif;
-             tanpa itu `job.match` tidak ada dan badge akan tampil kosong. #}
-          {{ job_card(job, show_match=filters.smart,
-                      href=url_for("preview.job_detail", job_id=job.id)) }}
-        {%- endfor -%}
-      </div>
-      {{ pagination(meta, "preview.jobs", params=url_params) }}
-    {%- else -%}
-      {{ empty_state(
-           "Tidak ada lowongan yang cocok",
-           "Tidak ada hasil untuk pencarian atau filter yang dipilih. Coba hapus sebagian filter.",
-           "Hapus semua filter",
-           url_for("preview.jobs")) }}
-    {%- endif -%}
   </main>
 
   <aside class="rail" aria-label="Ringkasan">
@@ -242,11 +205,11 @@
         <h4>Ringkasan</h4>
         <div class="metric-grid">
           <div class="metric-cell">
-            <div class="big"><span>{{ meta.total }}</span></div>
+            <div class="big"><span data-metric="total">{{ meta.total }}</span></div>
             <div class="cap">Lowongan ditemukan</div>
           </div>
           <div class="metric-cell">
-            <div class="big"><span>{{ active_count }}</span></div>
+            <div class="big"><span data-metric="filters">{{ active_count }}</span></div>
             <div class="cap">Filter aktif</div>
           </div>
           {%- if sparkline -%}
@@ -269,7 +232,7 @@
         <h4>Kategori</h4>
         <div class="insights">
           {%- for kategori in categories -%}
-            <a class="insight" href="{{ url_for('preview.jobs', q=kategori.label) }}">
+            <a class="insight" href="{{ url_for('jobs.index', category=kategori.cluster_id) }}">
               <div class="ico" aria-hidden="true">{{ icon_arrow_out() }}</div>
               <div class="body">
                 <div class="txt"><b>{{ kategori.job_count }} lowongan</b> di {{ kategori.label }}</div>
@@ -304,52 +267,275 @@
 
 {% block scripts %}
 <script>
-/* Tinggi batang sparkline berasal dari data, bukan token visual, sehingga
-   diterapkan di sini agar tidak ada atribut style= di template. */
 (function () {
   "use strict";
-  document.querySelectorAll(".spark i[data-height]").forEach(function (bar) {
-    var tinggi = parseInt(bar.getAttribute("data-height"), 10);
-    if (!isNaN(tinggi)) bar.style.height = tinggi + "px";
-  });
-})();
 
-/* Satu dropdown terbuka pada satu waktu.
-   `<details>` tidak saling menutup sendiri, sehingga membuka "Tipe kerja"
-   meninggalkan panel "Kota" tetap terbuka dan saling menimpa. Skrip ini
-   menutup yang lain saat satu dibuka. Tanpa JavaScript dropdown tetap
-   berfungsi — hanya boleh terbuka bersamaan. */
-(function () {
-  "use strict";
-  var semua = Array.prototype.slice.call(document.querySelectorAll(".filter-drop"));
-  if (!semua.length) return;
+  /* Satu dropdown terbuka pada satu waktu. `<details>` tidak saling menutup
+     sendiri, sehingga membuka "Tipe kerja" meninggalkan panel "Kota" terbuka
+     dan saling menimpa. */
+  (function () {
+    var semua = Array.prototype.slice.call(document.querySelectorAll(".filter-drop"));
 
-  semua.forEach(function (drop) {
-    drop.addEventListener("toggle", function () {
-      if (!drop.open) return;
-      semua.forEach(function (lain) {
-        if (lain !== drop) lain.open = false;
+    semua.forEach(function (drop) {
+      drop.addEventListener("toggle", function () {
+        if (!drop.open) return;
+        semua.forEach(function (lain) {
+          if (lain !== drop) lain.open = false;
+        });
       });
     });
+
+    document.addEventListener("click", function (event) {
+      semua.forEach(function (drop) {
+        if (drop.open && !drop.contains(event.target)) drop.open = false;
+      });
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape") return;
+      semua.forEach(function (drop) {
+        if (!drop.open) return;
+        drop.open = false;
+        var tombol = drop.querySelector("summary");
+        if (tombol) tombol.focus();
+      });
+    });
+  })();
+
+  /* --- Filter yang menerapkan dirinya sendiri --------------------------- */
+  /* Memilih opsi langsung memuat ulang **daftar hasil saja** lewat fetch:
+     tidak ada tombol "Terapkan", dan halaman tidak dimuat ulang sehingga
+     posisi gulir serta isi formulir tidak hilang. */
+  var form = document.querySelector("[data-filter-form]");
+  var hasil = document.getElementById("results");
+  if (!form || !hasil || typeof window.fetch !== "function") return;
+
+  var kotakCari = document.querySelector("[data-search-form]") ||
+                  document.querySelector("form.search-field");
+
+  /* `page` tidak ikut: mengubah filter selalu kembali ke halaman 1. */
+  function urlDari(extra) {
+    var params = new URLSearchParams();
+
+    new FormData(form).forEach(function (nilai, kunci) {
+      if (!nilai) return;
+      /* "Terbaru" adalah bawaan; membawanya di URL hanya menambah derau. */
+      if (kunci === "sort" && nilai === "posted_desc") return;
+      params.append(kunci, nilai);
+    });
+
+    if (kotakCari) {
+      var q = kotakCari.querySelector("[data-search-input]");
+      if (q && q.value.trim()) params.set("q", q.value.trim());
+    }
+
+    Object.keys(extra || {}).forEach(function (kunci) {
+      if (extra[kunci]) params.set(kunci, extra[kunci]);
+      else params.delete(kunci);
+    });
+
+    var s = params.toString();
+    return form.action + (s ? "?" + s : "");
+  }
+
+  var terakhir = 0;
+  function muat(url) {
+    var nomor = ++terakhir;
+    hasil.setAttribute("aria-busy", "true");
+    hasil.classList.add("is-loading");
+
+    /* Skeleton langsung ditampilkan, bukan spinner di suatu tempat: bentuknya
+       sama dengan kartu yang akan datang, sehingga halaman tidak "melompat"
+       saat hasilnya tiba. Jumlahnya mengikuti kartu yang sedang tampil agar
+       tinggi wadah tidak berubah. */
+    tampilkanSkeleton();
+
+    fetch(url, { headers: { "X-Partial": "1" }, credentials: "same-origin" })
+      .then(function (respons) {
+        if (!respons.ok) throw new Error("HTTP " + respons.status);
+        return respons.text();
+      })
+      .then(function (html) {
+        /* Balasan permintaan lama diabaikan: pengguna dapat mengubah filter
+           berkali-kali sebelum yang pertama selesai. */
+        if (nomor !== terakhir) return;
+        hasil.innerHTML = html;
+        hasil.setAttribute("aria-busy", "false");
+        hasil.classList.remove("is-loading");
+        history.replaceState(null, "", url);
+        perbaruiHitungan();
+        perbaruiRingkasan(html);
+      })
+      .catch(function () {
+        if (nomor !== terakhir) return;
+        /* Jaringan gagal: muat halaman biasa agar pengguna tidak terjebak
+           dengan daftar yang tidak pernah berubah. */
+        window.location.href = url;
+      });
+  }
+
+  /* --- Skeleton saat memuat -------------------------------------------- */
+  function tampilkanSkeleton() {
+    var kartu = hasil.querySelectorAll(".job-card").length || 6;
+    var potongan = [];
+
+    for (var i = 0; i < kartu; i++) {
+      potongan.push(
+        '<div class="job-card skeleton-card" aria-hidden="true">' +
+          '<div class="row"><span class="skel skel-company"></span>' +
+          '<span class="skel skel-badge"></span></div>' +
+          '<span class="skel skel-title"></span>' +
+          '<span class="skel skel-line"></span>' +
+          '<span class="skel skel-desc"></span>' +
+          '<div class="skel-tags"><span class="skel skel-tag"></span>' +
+          '<span class="skel skel-tag"></span>' +
+          '<span class="skel skel-tag short"></span></div>' +
+          '<span class="skel skel-pay"></span>' +
+        "</div>"
+      );
+    }
+
+    hasil.innerHTML =
+      '<div class="section-head"><h2 class="skel skel-heading"></h2></div>' +
+      '<div class="cards">' + potongan.join("") + "</div>";
+  }
+
+  /* --- Hitungan dan tombol Reset per dimensi ---------------------------- */
+  function perbaruiHitungan() {
+    ["city", "employment_type", "source", "category"].forEach(function (dimensi) {
+      var terpilih = form.querySelectorAll('input[name="' + dimensi + '"]:checked').length;
+      var label = form.querySelector('[data-count-for="' + dimensi + '"]');
+      if (label) label.textContent = terpilih ? " · " + terpilih : "";
+
+      var reset = form.querySelector('[data-reset="' + dimensi + '"]');
+      if (reset) reset.hidden = terpilih === 0;
+    });
+
+    var urut = form.querySelector('input[name="sort"]:checked');
+    var resetUrut = form.querySelector('[data-reset="sort"]');
+    if (resetUrut) resetUrut.hidden = !urut || urut.value === "posted_desc";
+  }
+
+  form.addEventListener("change", function (event) {
+    if (!event.target.closest(".filter-drop, .filter-switch")) return;
+    muat(urlDari());
   });
 
-  /* Klik di luar menutup dropdown yang terbuka, dan Escape mengembalikan
-     fokus ke tombolnya — perilaku yang diharapkan dari menu. */
-  document.addEventListener("click", function (event) {
-    semua.forEach(function (drop) {
-      if (drop.open && !drop.contains(event.target)) drop.open = false;
+  form.addEventListener("click", function (event) {
+    var tombol = event.target.closest("[data-reset]");
+    if (!tombol) return;
+
+    var dimensi = tombol.getAttribute("data-reset");
+    if (dimensi === "sort") {
+      var bawaan = form.querySelector('input[name="sort"][value="posted_desc"]');
+      if (bawaan) bawaan.checked = true;
+    } else {
+      form.querySelectorAll('input[name="' + dimensi + '"]:checked').forEach(function (kotak) {
+        kotak.checked = false;
+      });
+    }
+    muat(urlDari());
+  });
+
+  form.addEventListener("click", function (event) {
+    if (!event.target.closest("[data-reset-all]")) return;
+    form.querySelectorAll('input[type="checkbox"], input[type="radio"]').forEach(function (kotak) {
+      kotak.checked = kotak.type === "radio" && kotak.value === "posted_desc";
+    });
+    var q = kotakCari && kotakCari.querySelector("[data-search-input]");
+    if (q) q.value = "";
+    muat(form.action);
+  });
+
+  /* --- Pencarian: Enter atau tombol Cari -------------------------------- */
+  if (kotakCari) {
+    kotakCari.addEventListener("submit", function (event) {
+      event.preventDefault();
+      muat(urlDari());
+    });
+  }
+
+  /* --- Pagination dan chip aktif: ganti hasil saja ---------------------- */
+  hasil.addEventListener("click", function (event) {
+    var tautan = event.target.closest("a.page-btn[href]");
+    if (!tautan) return;
+    event.preventDefault();
+    var url = new URL(tautan.href);
+    muat(url.pathname + url.search);
+    hasil.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+
+  hasil.addEventListener("click", function (event) {
+    var chip = event.target.closest(".active-filters a.chip[href]");
+    if (!chip) return;
+    event.preventDefault();
+
+    /* Kotak centangnya ikut dilepas agar form mencerminkan URL yang dimuat. */
+    var kotak = form.querySelector(
+      'input[name="' + chip.getAttribute("data-filter") + '"]' +
+      '[value="' + chip.getAttribute("data-value") + '"]'
+    );
+    if (kotak) kotak.checked = false;
+
+    var url = new URL(chip.href);
+    muat(url.pathname + url.search);
+  });
+
+  /* --- Saring isi dropdown kota --------------------------------------- */
+  /* Daftar kota berisi puluhan nilai; mengetik tiga huruf lebih cepat daripada
+     menggulir. Penyaringan hanya menyembunyikan baris — nilai yang tidak
+     tampil tetap terkirim bila sudah tercentang, sehingga pilihan sebelumnya
+     tidak hilang tanpa disadari. */
+  form.querySelectorAll("[data-filter-search]").forEach(function (kotak) {
+    var dimensi = kotak.getAttribute("data-filter-search");
+    var drop = kotak.closest(".filter-drop");
+    var kosong = drop.querySelector('[data-filter-empty="' + dimensi + '"]');
+
+    kotak.addEventListener("input", function () {
+      var kunci = kotak.value.trim().toLowerCase();
+      var tampil = 0;
+
+      drop.querySelectorAll("[data-label]").forEach(function (baris) {
+        var cocok = !kunci || baris.getAttribute("data-label").indexOf(kunci) !== -1;
+        baris.hidden = !cocok;
+        if (cocok) tampil++;
+      });
+
+      if (kosong) kosong.hidden = tampil > 0;
+    });
+
+    /* Kotak saring tidak ikut dikirim sebagai filter. */
+    kotak.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     });
   });
 
-  document.addEventListener("keydown", function (event) {
-    if (event.key !== "Escape") return;
-    semua.forEach(function (drop) {
-      if (!drop.open) return;
-      drop.open = false;
-      var tombol = drop.querySelector("summary");
-      if (tombol) tombol.focus();
-    });
-  });
+  /* --- Ringkasan di panel kanan ---------------------------------------- */
+  /* Angka "Lowongan ditemukan" ada di luar `#results`, jadi ia tidak ikut
+     terganti saat filter diterapkan. Tanpa ini panel kanan tetap menampilkan
+     jumlah lama — angka yang sudah tidak berlaku. */
+  function perbaruiRingkasan(html) {
+    var total = /<h2>(\d+) Lowongan<\/h2>/.exec(html);
+    if (!total) return;
+
+    var sasaran = document.querySelector('[data-metric="total"]');
+    if (sasaran) sasaran.textContent = total[1];
+
+    var aktif = form.querySelectorAll(
+      'input[name="city"]:checked, input[name="employment_type"]:checked,' +
+      'input[name="source"]:checked, input[name="category"]:checked'
+    ).length;
+    var urut = form.querySelector('input[name="sort"]:checked');
+    if (urut && urut.value !== "posted_desc") aktif++;
+
+    var kotak = document.querySelector('[data-metric="filters"]');
+    if (kotak) kotak.textContent = aktif;
+  }
+
+  perbaruiHitungan();
 })();
 </script>
 {% endblock %}

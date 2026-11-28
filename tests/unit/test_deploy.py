@@ -22,12 +22,25 @@ KREDENSIAL_UJI = {
 
 
 def _jalankan(kode: str, env: dict | None = None) -> tuple[int, str]:
-    """Jalankan potongan Python di proses baru, dengan cwd root proyek."""
+    """Jalankan potongan Python di proses baru, dengan cwd root proyek.
+
+    ``load_dotenv`` dinonaktifkan lebih dulu. Tanpa itu, test ini membaca
+    ``.env`` milik pengembang — dan siapa pun yang menambahkan
+    ``FLASK_ENV=development`` di sana (yang memang disarankan README untuk
+    dijalankan lokal) akan membuat test "bawaan production" gagal padahal
+    kodenya benar. Yang diuji adalah perilaku ``wsgi.py`` tanpa berkas
+    konfigurasi, bukan isi ``.env`` seseorang.
+    """
     lingkungan = {**os.environ, "PYTHONIOENCODING": "utf-8", **KREDENSIAL_UJI}
     lingkungan.pop("FLASK_ENV", None)
     lingkungan.update(env or {})
+
+    pembuka = (
+        "import dotenv; dotenv.load_dotenv = lambda *a, **k: False;" + kode
+    )
+
     hasil = subprocess.run(
-        [sys.executable, "-c", kode],
+        [sys.executable, "-c", pembuka],
         cwd=ROOT, capture_output=True, text=True, env=lingkungan, timeout=120,
     )
     return hasil.returncode, (hasil.stdout + hasil.stderr).strip()

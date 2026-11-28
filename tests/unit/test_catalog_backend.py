@@ -10,6 +10,8 @@ Tanpa jaringan, tanpa database sungguhan.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app import create_app
@@ -386,12 +388,16 @@ def test_chip_toggle_keeps_other_values(catalog) -> None:
 def test_active_count_counts_values(catalog) -> None:
     """Penghitung filter menghitung nilai terpilih, bukan dimensi.
 
-    Angkanya kini menempel pada tombol dropdown masing-masing, bukan pada satu
-    tombol "Filter": dua kota + satu sumber = "Kota · 2" dan "Sumber · 1".
+    Angkanya menempel pada tombol dropdown masing-masing di dalam
+    `[data-count-for]`, yang juga dipakai skrip untuk memperbaruinya setelah
+    filter dimuat ulang tanpa memuat ulang halaman.
     """
     body = _html(catalog.get("/jobs?city=Bandung,Yogyakarta&source=dealls"))
-    assert "Kota · 2" in body
-    assert "Sumber · 1" in body
+    kota = re.search(r'data-count-for="city">([^<]*)<', body)
+    sumber = re.search(r'data-count-for="source">([^<]*)<', body)
+
+    assert kota and kota.group(1).strip() == "· 2"
+    assert sumber and sumber.group(1).strip() == "· 1"
 
 
 def test_invalid_filter_keeps_page_normal(catalog) -> None:
@@ -597,7 +603,9 @@ def test_templates_unchanged_by_backend() -> None:
     root = Path(__file__).resolve().parents[2]
     katalog = root / "templates" / "jobs"
     isi = sorted(p.name for p in katalog.glob("*.html"))
-    assert isi == ["detail.html", "home.html", "list.html"]
+    # `_results.html` adalah fragmen hasil yang dipakai bersama halaman penuh
+    # dan pemuatan sebagian oleh filter; ia bukan template halaman baru.
+    assert isi == ["_results.html", "detail.html", "home.html", "list.html"]
 
 
 # --- Filter kategori dari hasil clustering (PRD-05) ----------------------
@@ -701,8 +709,11 @@ def test_category_filter_combines_with_others(catalog) -> None:
 def test_active_count_includes_category(catalog) -> None:
     """Penghitung filter ikut menghitung kategori."""
     body = _html(catalog.get("/jobs?category=11&city=Bandung"))
-    assert "Kota · 1" in body
-    assert "Kategori · 1" in body
+    kota = re.search(r'data-count-for="city">([^<]*)<', body)
+    kategori = re.search(r'data-count-for="category">([^<]*)<', body)
+
+    assert kota and kota.group(1).strip() == "· 1"
+    assert kategori and kategori.group(1).strip() == "· 1"
 
 
 # --- Beranda: pintasan kategori -----------------------------------------

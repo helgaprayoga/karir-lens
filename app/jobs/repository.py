@@ -217,13 +217,18 @@ def find_similar(job: dict, limit: int = 6) -> list[dict]:
     return [job_ for _, job_ in calon[:limit]]
 
 
-def distinct_locations(limit: int = 10) -> list[str]:
+def distinct_locations(limit: int = 0) -> list[str]:
     """Kota/lokasi dari data, diurutkan menurut **jumlah lowongan** (R-04-01).
 
     Urutan alfabetis menghasilkan chip yang paling tidak berguna lebih dulu —
     data nyata memberi "Aceh Besar" dan "Ambon" masing-masing satu lowongan di
     depan, sementara "Jakarta Barat" yang berisi empat lowongan tersembunyi.
     Yang sering muncul didahulukan agar chip benar-benar bisa dipakai menyaring.
+
+    ``limit=0`` berarti **semua** lokasi. Data nyata berisi 107 nilai unik, dan
+    batas 10 (nilai lama) membuat 97 di antaranya mustahil dipilih — termasuk
+    Surabaya dan Yogyakarta. Dropdown-nya kini punya kotak saring, jadi daftar
+    panjang tidak lagi menjadi alasan memotong.
     """
     baris = (
         _client()
@@ -243,7 +248,8 @@ def distinct_locations(limit: int = 10) -> list[str]:
             hitung[lokasi] = hitung.get(lokasi, 0) + 1
 
     urut = sorted(hitung.items(), key=lambda kv: (-kv[1], kv[0]))
-    return [lokasi for lokasi, _ in urut[:limit]]
+    semua = [lokasi for lokasi, _ in urut]
+    return semua[:limit] if limit else semua
 
 
 def list_clusters() -> list[dict]:

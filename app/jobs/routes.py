@@ -135,16 +135,18 @@ def index():
     for kunci in ("city", "employment_type", "source", "category"):
         aktif += len(filters.get(kunci) or [])
 
+    # Permintaan dari filter (fetch) hanya butuh fragmen hasil, bukan seluruh
+    # halaman: mengirim 84 KB HTML untuk mengganti satu blok adalah pemborosan,
+    # dan yang lebih penting, halaman tidak ikut dimuat ulang sehingga posisi
+    # gulir pengguna tidak melompat.
+    if request.headers.get("X-Partial"):
+        return render_template("jobs/_results.html", **_konteks(data, filters, aktif))
+
     return render_template(
         "jobs/list.html",
-        items=data["items"],
-        meta=data["meta"],
-        filters=filters,
-        options=_with_href(data["options"], filters),
-        active_count=aktif,
+        **_konteks(data, filters, aktif),
         is_loading=False,
         is_error=False,
-        url_params=_params(filters),
         # `sparkline` dan `categories` dibiarkan kosong: keduanya bagian beranda
         # dan insight. Template sudah menanganinya kosong, dan menghitungnya di
         # setiap halaman daftar berarti tiga permintaan database yang hasilnya
@@ -154,6 +156,18 @@ def index():
         categories=[],
         current_skills=current_skills,
     )
+
+
+def _konteks(data: dict, filters: dict, active_count: int) -> dict:
+    """Konteks yang dipakai bersama oleh halaman penuh dan fragmen hasil."""
+    return {
+        "items": data["items"],
+        "meta": data["meta"],
+        "filters": filters,
+        "options": _with_href(data["options"], filters),
+        "active_count": active_count,
+        "url_params": _params(filters),
+    }
 
 
 @bp.get("/<int:job_id>")

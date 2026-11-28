@@ -240,7 +240,12 @@
     });
 
     /* --- Submit form: loading + disabled (R-F03-03) ---------------------- */
+    /* Form yang menangani submit-nya sendiri (pencarian dan filter katalog)
+       dilewati: menonaktifkan tombolnya di sini akan membuat tombol itu
+       berhenti merespons, padahal halaman tidak dimuat ulang dan hasilnya
+       hanya diganti sebagian. */
     document.querySelectorAll("form").forEach(function (form) {
+      if (form.matches("[data-filter-form], .search-field")) return;
       form.addEventListener("submit", function () {
         var submit = form.querySelector('button[type="submit"], input[type="submit"]');
         if (!submit) return;

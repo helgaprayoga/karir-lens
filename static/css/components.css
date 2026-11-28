@@ -925,6 +925,75 @@ a.tag:hover {
    Bar filter berisi satu tombol per dimensi; pilihannya muncul sebagai
    dropdown di bawah tombol itu. */
 
+/* Kepala panel dropdown: judul dimensi di kiri, "Reset" di kanan. Reset
+   per dimensi, bukan menghapus semua filter sekaligus. */
+.filter-drop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.filter-drop-head h3 {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.filter-reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--action);
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-reset[hidden] {
+  display: none;
+}
+
+/* Kotak saring di dalam dropdown kota. Daftarnya berisi puluhan nilai, jadi
+   mengetik lebih cepat daripada menggulir. */
+.filter-search {
+  width: 100%;
+  height: var(--control-h-xs);
+  margin-bottom: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--sunken-2);
+  font: inherit;
+  font-size: var(--text-label);
+  color: var(--ink);
+}
+
+.filter-search:focus-visible {
+  border-color: var(--action);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+/* Baris yang disaring keluar tidak mengambil ruang. */
+.filter-option[hidden] {
+  display: none;
+}
+
+/* Saat dropdown terbuka, panelnya tetap terbuka walau isinya dimuat ulang.
+   Tanpa ini memilih satu kota menutup panelnya sendiri dan pengguna harus
+   membukanya lagi untuk memilih kota kedua. */
+.filter-drop[open] > .filter-drop-panel {
+  display: block;
+}
+
 /* Bar filter: satu tombol per dimensi, dropdown berisi pilihan (pola Dealls).
    <details> native, jadi buka-tutup dan Escape ditangani peramban. */
 .filter-bar {
@@ -1250,6 +1319,13 @@ button.chip:hover {
   margin: 0;
 }
 
+/* Di halaman katalog kolom pencarian memakai lebar penuh area yang tersedia:
+   236px hanya cukup untuk "Posisi, perusah…", dan halaman ini memang tentang
+   mencari. Header tetap memakai ukuran sempit agar tidak mendorong navigasi. */
+.page-actions .search-field {
+  width: min(100%, 420px);
+}
+
 /* Di dalam /styleguide kontrol ditampilkan sendiri, bukan di header, sehingga
    boleh lebih lebar agar placeholder tidak terpotong. */
 .styleguide-section .search-field {
@@ -1281,6 +1357,24 @@ button.chip:hover {
   top: 50%;
   transform: translateY(-50%);
   height: calc(var(--control-h) - 10px);
+}
+
+/* `.btn:active` memakai `transform: scale(0.98)` yang MENIMPA
+   `translateY(-50%)` — tombol kehilangan pemusatan vertikalnya dan melompat
+   turun separuh tingginya saat ditekan. Di sini kedua transform digabung,
+   sehingga efek tekannya sama dengan tombol lain: mengecil sedikit. */
+.search-field .btn.search-submit:active {
+  transform: translateY(-50%) scale(0.98);
+}
+
+/* Spinner pada tombol Cari tidak perlu: hasil dimuat tanpa memuat ulang
+   halaman, dan keadaan sibuk sudah ditandai `aria-busy` pada daftar hasil. */
+.search-field .btn.search-submit[aria-busy="true"] {
+  color: var(--sheet);
+}
+
+.search-field .btn.search-submit[aria-busy="true"]::after {
+  content: none;
 }
 
 /* Petunjuk pintasan bergeser ke kiri tombol, bukan disembunyikan: Ctrl K tetap
@@ -2755,6 +2849,21 @@ a.insight:hover {
   width: 118px;
   height: 15px;
   margin-top: auto;
+}
+
+/* Kepala bagian ("N Lowongan") saat memuat: skeleton, bukan teks angka lama
+   yang sudah tidak berlaku. */
+.skel-heading {
+  display: block;
+  width: 140px;
+  height: 18px;
+  margin-bottom: var(--space-3);
+}
+
+/* Saat hasil diganti lewat filter, wadahnya ditandai sibuk. Kursor progres di
+   seluruh daftar memberi tahu bahwa perubahan sedang diproses. */
+#results[aria-busy="true"] {
+  cursor: progress;
 }
 
 /* --- Toast (Â§4.15) ------------------------------------------------------- */

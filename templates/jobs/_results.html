@@ -1,0 +1,85 @@
+{#
+  Hasil pencarian — dipakai halaman penuh **dan** sebagai fragmen AJAX.
+
+  Dipisah dari list.html karena filter diterapkan tanpa memuat ulang halaman:
+  `#results` diganti isinya saja lewat fetch. Tanpa pemisahan ini markup hasil
+  harus ditulis dua kali dan keduanya akan menyimpang.
+
+  Parameter sama dengan list.html: items, meta, filters, options, active_count,
+  is_error, url_params.
+#}
+
+{% from "components/job_card.html" import job_card %}
+{% from "components/pagination.html" import pagination %}
+{% from "components/empty_state.html" import empty_state %}
+{% from "components/skeleton_card.html" import skeleton_card %}
+{% from "components/alert_banner.html" import alert_banner %}
+
+{# Chip filter aktif: satu-satunya tempat filter dapat dihapus satu per satu
+   tanpa membuka dropdown. #}
+{%- if active_count -%}
+  <div class="filters active-filters">
+    {%- for chip in options.cities if chip.active -%}
+      <a class="chip" href="{{ chip.href }}" aria-pressed="true"
+         data-filter="city" data-value="{{ chip.value }}"
+         title="Hapus filter {{ chip.label }}">
+        {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
+      </a>
+    {%- endfor -%}
+    {%- for chip in options.employment_types if chip.active -%}
+      <a class="chip" href="{{ chip.href }}" aria-pressed="true"
+         data-filter="employment_type" data-value="{{ chip.value }}"
+         title="Hapus filter {{ chip.label }}">
+        {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
+      </a>
+    {%- endfor -%}
+    {%- for chip in options.sources if chip.active -%}
+      <a class="chip" href="{{ chip.href }}" aria-pressed="true"
+         data-filter="source" data-value="{{ chip.value }}"
+         title="Hapus filter {{ chip.label }}">
+        {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
+      </a>
+    {%- endfor -%}
+    {%- for chip in options.categories if chip.active -%}
+      <a class="chip" href="{{ chip.href }}" aria-pressed="true"
+         data-filter="category" data-value="{{ chip.value }}"
+         title="Hapus filter {{ chip.label }}">
+        {{ chip.label }}<span class="remove" aria-hidden="true">×</span>
+      </a>
+    {%- endfor -%}
+  </div>
+{%- endif -%}
+
+<div class="section-head">
+  <h2>{{ meta.total }} Lowongan</h2>
+  <span class="sub">Dari Dealls, Kalibrr, dan Remotive</span>
+</div>
+
+{%- if is_error -%}
+  {{ alert_banner(
+       "<b>Data lowongan gagal dimuat.</b> Sumber mungkin sedang tidak dapat diakses. Coba muat ulang halaman.",
+       "error", html=true) }}
+  <p>
+    <a class="btn btn-line" href="{{ url_for('jobs.index') }}">Muat ulang</a>
+  </p>
+{%- elif is_loading -%}
+  <div class="cards" aria-busy="true">
+    {%- for _ in range(meta.per_page) -%}{{ skeleton_card() }}{%- endfor -%}
+  </div>
+{%- elif items -%}
+  <div class="cards">
+    {%- for job in items -%}
+      {# Badge kecocokan hanya dirender saat "cocokkan otomatis" aktif;
+         tanpa itu `job.match` tidak ada dan badge akan tampil kosong. #}
+      {{ job_card(job, show_match=filters.smart,
+                  href=url_for("jobs.detail", job_id=job.id)) }}
+    {%- endfor -%}
+  </div>
+  {{ pagination(meta, "jobs.index", params=url_params) }}
+{%- else -%}
+  {{ empty_state(
+       "Tidak ada lowongan yang cocok",
+       "Tidak ada hasil untuk pencarian atau filter yang dipilih. Coba hapus sebagian filter.",
+       "Hapus semua filter",
+       url_for("jobs.index")) }}
+{%- endif -%}

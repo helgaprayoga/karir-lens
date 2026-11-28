@@ -179,9 +179,12 @@ def test_error_state(catalog) -> None:
     assert 'class="banner banner-error"' in body
     assert "gagal dimuat" in body
     assert "Muat ulang" in body
-    # Tidak boleh menampilkan kartu atau skeleton saat gagal.
-    assert 'class="job-card"' not in body
-    assert "skeleton-card" not in body
+    # Tidak boleh menampilkan kartu atau skeleton saat gagal. Skrip ikut
+    # dirender di halaman, jadi bagian <script> dikeluarkan lebih dulu —
+    # yang diperiksa adalah markup yang dilihat pengguna.
+    markup = re.sub(r"<script.*?</script>", "", body, flags=re.S)
+    assert 'class="job-card"' not in markup
+    assert "skeleton-card" not in markup
 
 
 # --- R-F02-15 / §3.1: isi right rail ------------------------------------
@@ -203,8 +206,13 @@ def test_right_rail_has_metric_cells(catalog) -> None:
 def test_rail_metrics_match_page(catalog) -> None:
     """Angka di rail sama dengan isi halaman, bukan total dataset."""
     body = _html(catalog.get("/preview/jobs?city=Bandung"))
-    # Satu lowongan cocok, satu filter aktif.
-    assert re.search(r'<div class="big"><span>1</span></div>\s*<div class="cap">Lowongan ditemukan', body)
+    # Satu lowongan cocok, satu filter aktif. Angkanya ditandai `data-metric`
+    # agar skrip dapat memperbaruinya saat filter diterapkan tanpa memuat ulang
+    # halaman.
+    assert re.search(
+        r'data-metric="total">1</span></div>\s*<div class="cap">Lowongan ditemukan',
+        body,
+    )
     assert "213" not in body.split('aria-label="Ringkasan"')[1].split("</aside>")[0]
 
 
