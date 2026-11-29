@@ -83,8 +83,13 @@
       {%- set score = job.match.score -%}
       {%- set tier = "match-high" if score >= 75 else ("match-mid" if score >= 50 else "match-low") -%}
       <span class="match {{ tier }}">{{ score }}% cocok</span>
+      {# `reasons` berisi kalimat alasan yang sudah utuh dari
+         ``recommender.score()`` — termasuk "Cocok pada N skill: …". Template
+         hanya menggabungkannya. Dulu ia juga menambahkan awalan "Cocok pada
+         {{ reasons|length }} skill" sendiri, sehingga setiap kartu berbunyi
+         "Cocok pada 1 skill: Cocok pada 1 skill: python". #}
       {%- if job.match.reasons -%}
-        <p class="match-reason">Cocok pada <b>{{ job.match.reasons|length }} skill</b>: {{ job.match.reasons|join(", ") }}</p>
+        <p class="match-reason">{{ job.match.reasons|join(". ") }}</p>
       {%- endif -%}
     {%- endif -%}
 

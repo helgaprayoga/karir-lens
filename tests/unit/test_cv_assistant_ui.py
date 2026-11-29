@@ -211,6 +211,70 @@ def test_low_score_not_danger_color(uiClient) -> None:
     assert "--ink-3" in rendah
 
 
+def test_match_reason_not_doubled() -> None:
+    """Alasan kecocokan dirender **sekali**, bukan dibungkus ulang.
+
+    ``recommender.score()`` mengembalikan kalimat yang sudah utuh
+    ("Cocok pada 1 skill: python"). Template dulu menambahkan awalan
+    "Cocok pada {{ reasons|length }} skill" lagi di atasnya, sehingga semua
+    kartu berbunyi "Cocok pada 1 skill: Cocok pada 1 skill: python" — dan
+    "1 skill" itu muncul karena panjang **kalimat** dihitung sebagai jumlah
+    skill.
+    """
+    from app import create_app
+
+    app = create_app("testing")
+    dasar = {
+        "id": 1, "title": "Uji", "company_name": "PT", "source": "dealls",
+        "location": "Jakarta", "employment_type": "full-time",
+        "skills": ["python"], "salary_min": None, "salary_max": None,
+        "salary_currency": None, "salary_period": None,
+        "posted_at": None, "description": None, "is_saved": False,
+    }
+
+    with app.app_context():
+        template = app.jinja_env.from_string(
+            '{% from "components/job_card.html" import job_card %}'
+            "{{ job_card(job, show_match=True) }}"
+        )
+        html = template.render(
+            job={
+                **dasar,
+                "match": {
+                    "score": 60,
+                    "reasons": ["Cocok pada 3 skill: git, python, sql"],
+                },
+            }
+        )
+
+    alasan = re.search(r'<p class="match-reason">(.*?)</p>', html, re.S)
+    assert alasan, "alasan kecocokan tidak dirender"
+    teks = " ".join(re.sub(r"<[^>]+>", "", alasan.group(1)).split())
+
+    assert teks == "Cocok pada 3 skill: git, python, sql"
+    assert teks.count("Cocok pada") == 1, f"awalan diulang: {teks}"
+    assert "Cocok pada 1 skill" not in teks, "panjang kalimat dihitung sebagai skill"
+
+
+def test_match_badge_not_doubled() -> None:
+    """Partial MatchBadge punya bug yang sama; keduanya harus konsisten."""
+    from app import create_app
+
+    app = create_app("testing")
+    with app.app_context():
+        template = app.jinja_env.from_string(
+            '{% from "components/match_badge.html" import match_badge %}'
+            "{{ match_badge(82, reasons) }}"
+        )
+        html = template.render(reasons=["Cocok pada 3 skill: python, sql, tableau"])
+
+    alasan = re.search(r'<p class="match-reason">(.*?)</p>', html, re.S)
+    assert alasan
+    teks = " ".join(re.sub(r"<[^>]+>", "", alasan.group(1)).split())
+    assert teks == "Cocok pada 3 skill: python, sql, tableau"
+    assert teks.count("Cocok pada") == 1
+
+
 # --- R-F04-10 s.d. R-F04-14: asisten -------------------------------------
 
 def test_assistant_live_region(uiClient) -> None:

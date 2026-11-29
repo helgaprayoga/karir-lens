@@ -65,36 +65,144 @@ def _url_absolut(href: str | None) -> str | None:
     return "https://remotive.com" + (href if href.startswith("/") else "/" + href)
 
 
-def parse_salary(teks: str | None) -> tuple[float | None, float | None, str | None, str | None]:
-    """Urai teks gaji Remotive: "$170k - $200k", "$14/hour", "$3.5k–$5k/month".
+# Simbol dan kode mata uang yang **benar-benar muncul** pada teks gaji
+# Remotive (disurvei 29 Nov 2026 atas 16 kategori: $ 38, € 3, £ 2).
+# Kode 3 huruf disertakan karena sebagian sumber menulis "USD 120,000".
+#
+# Urutan diperiksa dari yang terpanjang: "R$" harus menang atas "$", dan
+# "HK$" atas "$". Tanpa ini, "R$ 8.000" terbaca sebagai dolar.
+_CURRENCY_MARKERS = (
+    ("HK$", "HKD"),
+    ("NZ$", "NZD"),
+    ("S$", "SGD"),
+    ("C$", "CAD"),
+    ("A$", "AUD"),
+    ("R$", "BRL"),
+    ("CHF", "CHF"),
+    ("zł", "PLN"),
+    ("Kč", "CZK"),
+    ("₺", "TRY"),
+    ("₦", "NGN"),
+    ("₪", "ILS"),
+    ("₩", "KRW"),
+    ("₫", "VND"),
+    ("₱", "PHP"),
+    ("฿", "THB"),
+    ("₹", "INR"),
+    ("₽", "RUB"),
+    ("€", "EUR"),
+    ("£", "GBP"),
+    ("¥", "JPY"),
+    ("$", "USD"),
+    ("IDR", "IDR"),
+    ("USD", "USD"),
+    ("EUR", "EUR"),
+    ("GBP", "GBP"),
+    ("SGD", "SGD"),
+    ("MYR", "MYR"),
+    ("AUD", "AUD"),
+    ("CAD", "CAD"),
+    ("PHP", "PHP"),
+    ("INR", "INR"),
+    ("JPY", "JPY"),
+)
 
-    Notasi ``k`` berarti ribuan. Mata uang dari simbol ($ = USD). Periode dari
-    kata setelah garis miring; tanpa periode, gaji Remotive dianggap per tahun
-    (kebiasaan platformnya), tetapi itu TIDAK ditebak di sini — dikembalikan
-    ``None`` dan dibiarkan PRD-03 yang memutuskan.
+
+def detect_currency(teks: str) -> str | None:
+    """Mata uang dari teks gaji, atau ``None`` bila tidak disebut.
+
+    Tidak menebak dari angka: gaji "170k - 200k" tanpa simbol tidak dapat
+    dipastikan dolar, dan menandainya USD akan mengotori statistik USD dengan
+    angka mata uang lain.
+    """
+    atas = teks.upper()
+    for penanda, kode in _CURRENCY_MARKERS:
+        if penanda.upper() in atas:
+            return kode
+    return None
+
+
+def _teks_gaji(teks: str) -> bool:
+    """True bila teks ini menyebut gaji, bukan lokasi atau tipe kerja.
+
+    Penandanya: ada angka **dan** ada mata uang (simbol atau kode tiga huruf).
+    "OTE $25k - $35k" lolos, "USA timezones" dan "full-time" tidak — keduanya
+    tidak punya angka.
+    """
+    if not any(ch.isdigit() for ch in teks):
+        return False
+    return detect_currency(teks) is not None
+
+
+def _angka_gaji(mentah: str) -> float | None:
+    """Baca satu angka gaji, termasuk pemisah ribuan dan desimal.
+
+    Bentuk yang benar-benar muncul di Remotive:
+
+    - ``130,000`` -> 130000 (koma = pemisah ribuan, bukan desimal)
+    - ``130000``  -> 130000
+    - ``1,200.50`` -> 1200.5 (koma ribuan + titik desimal)
+    - ``1234,56`` -> 1234.56 (gaya Eropa: koma desimal)
+
+    Sebelumnya koma selalu diubah menjadi titik, sehingga ``$130,000`` terbaca
+    130 — kesalahan seribu kali pada setiap gaji AS.
+    """
+    teks = mentah.strip()
+    if not teks:
+        return None
+
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", teks):
+        teks = teks.replace(",", "")
+    elif re.fullmatch(r"\d+,\d{1,2}", teks):
+        teks = teks.replace(",", ".")
+    else:
+        teks = teks.replace(",", "")
+
+    try:
+        return float(teks)
+    except ValueError:
+        return None
+
+
+def parse_salary(teks: str | None) -> tuple[float | None, float | None, str | None, str | None]:
+    """Urai teks gaji Remotive: "$170k - $200k", "€60,000", "R$ 8.000".
+
+    Notasi ``k`` berarti ribuan. Mata uang dari simbol/kode yang dikenali
+    (lihat ``_CURRENCY_MARKERS``). Periode dari kata setelah garis miring atau
+    "per X"; tanpa periode, ``None`` — tidak ditebak di sini.
     """
     teks = _clean(teks)
     if not teks:
         return None, None, None, None
 
-    simbol = teks.lstrip()[:1]
-    mata_uang = {"$": "USD", "€": "EUR", "£": "GBP"}.get(simbol)
+    mata_uang = detect_currency(teks)
 
-    angka = re.findall(r"(\d+(?:[.,]\d+)?)\s*([kK])?", teks)
-    nilai: list[float] = []
-    for mentah, ribu in angka:
-        try:
-            n = float(mentah.replace(",", "."))
-        except ValueError:
-            continue
-        if ribu:
-            n *= 1000
-        nilai.append(n)
+    # Real Brasil memakai titik sebagai pemisah ribuan ("R$ 8.000"), sedangkan
+    # dolar memakai titik sebagai desimal ("$3.5"). Keduanya hanya dapat
+    # dipisahkan dari mata uangnya.
+    if mata_uang == "BRL":
+        nilai = [
+            float(bagian.replace(".", ""))
+            for bagian in re.findall(r"\d[\d.]*", teks)
+            if bagian.replace(".", "").isdigit()
+        ]
+    else:
+        angka = re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*([kK])?", teks)
+        nilai: list[float] = []
+        for mentah, ribu in angka:
+            n = _angka_gaji(mentah)
+            if n is None:
+                continue
+            if ribu:
+                n *= 1000
+            nilai.append(n)
 
     periode = None
     rendah = teks.lower()
+    # Garis miring boleh diikuti spasi: "$300,000 / month" sama sahnya dengan
+    # "$300,000/month", dan Remotive memakai kedua bentuk.
     for kata, satuan in (("hour", "hour"), ("month", "month"), ("year", "year"), ("day", "day")):
-        if f"/{kata}" in rendah or f"per {kata}" in rendah:
+        if re.search(rf"/\s*{kata}\b", rendah) or re.search(rf"\bper\s+{kata}\b", rendah):
             periode = satuan
             break
 
@@ -102,8 +210,6 @@ def parse_salary(teks: str | None) -> tuple[float | None, float | None, str | No
         return None, None, mata_uang, periode
     if len(nilai) >= 2:
         return nilai[0], nilai[1], mata_uang, periode
-    if "/hour" in rendah or "per hour" in rendah:
-        return nilai[0], None, mata_uang, periode
     return nilai[0], None, mata_uang, periode
 
 
@@ -216,7 +322,10 @@ def parse_card(li, source: str = "remotive") -> RawJob | None:
     gaji_teks = None
     for s in li.select("span.tag-small, div.tag-small"):
         teks = _clean(s.get_text(" ", strip=True))
-        if teks and (teks.startswith("$") or teks.startswith("€") or teks.startswith("£")):
+        # Kartu gaji tidak selalu diawali simbol: "OTE $25k - $35k" menaruh
+        # kata di depan angkanya. Sebelumnya hanya $/€/£ di posisi pertama yang
+        # diterima, sehingga gaji seperti itu dilewati sama sekali.
+        if teks and _teks_gaji(teks):
             gaji_teks = teks
             break
     smin, smax, mata_uang, periode = parse_salary(gaji_teks)
@@ -224,7 +333,7 @@ def parse_card(li, source: str = "remotive") -> RawJob | None:
     lokasi = []
     for d in li.select("div.tag-small"):
         teks = _clean(d.get_text(" ", strip=True))
-        if teks and not teks.startswith(("$", "€", "£")) and len(teks) <= 40:
+        if teks and not _teks_gaji(teks) and len(teks) <= 40:
             lokasi.append(teks)
 
     cocok = ID_AKHIR_RE.search(url)
@@ -267,6 +376,89 @@ def parse_listing(html: str) -> list[dict]:
         dilihat.add(url)
         hasil.append({"url": url, "node": li})
     return hasil
+
+
+def baca_mata_uang_halaman(html: str) -> str | None:
+    """Mata uang dari teks gaji yang **tampil** di halaman detail.
+
+    **Kenapa bukan ``currency`` JSON-LD.** Alasan yang sama dengan
+    ``baca_satuan_halaman``: JSON-LD Remotive menyebut ``"currency": "USD"``
+    untuk lowongan yang halamannya jelas menulis ``€60,000 – €75,000``.
+    Terukur pada ``full-stack-developer-6752262`` (29 Nov 2026).
+
+    Yang dibaca hanya potongan yang memuat angka **dan** penanda mata uang,
+    supaya simbol mata uang di teks lain (mis. biaya kursus "$500") tidak ikut
+    terbaca sebagai mata uang gaji. Kembalian ``None`` bila halaman tidak
+    menyebutnya.
+    """
+    if not html:
+        return None
+
+    # JSON-LD dibuang lebih dulu: blok itu memuat "currency": "USD" dan akan
+    # menang sebagai potongan pertama, padahal justru nilai yang tidak boleh
+    # dipercaya. Yang dicari adalah teks yang dilihat manusia.
+    tanpa_ld = LD_JSON_RE.sub("\u0000", html)
+    teks_bersih = re.sub(r"<[^>]+>", "\u0000", tanpa_ld)
+    for potongan in re.split(r"\u0000+", teks_bersih):
+        if not any(ch.isdigit() for ch in potongan):
+            continue
+        kode = detect_currency(potongan)
+        if kode:
+            return kode
+    return None
+
+
+def baca_satuan_halaman(html: str) -> str | None:
+    """Satuan gaji dari teks yang **tampil** di halaman detail.
+
+    **Kenapa bukan ``unitText`` JSON-LD.** JSON-LD Remotive menulis
+    ``"unitText": "YEAR"`` bahkan untuk gaji per jam. Terukur pada
+    ``chip-design-engineer-6752277``: halaman menampilkan ``$40–$140/hour`` di
+    kartu, di ringkasan, dan di badan deskripsi, sementara ``baseSalary``
+    menyebut ``YEAR``. Mempercayai JSON-LD membuat gaji 40–140 dolar/jam
+    tersimpan sebagai 40–140 dolar/tahun — salah tiga orde besaran.
+
+    Teks yang dilihat manusia adalah kebenarannya, jadi satuannya dibaca dari
+    sana. Kembalian ``None`` bila halaman tidak menyebut satuan apa pun; nilai
+    itu tidak ditebak.
+    """
+    if not html:
+        return None
+
+    # Satuan yang sah, terpanjang lebih dulu agar "per hour" menang atas
+    # kecocokan yang lebih pendek di kata yang sama.
+    pola = (
+        (r"/\s*(?:hour|hr)\b", "hour"),
+        (r"per\s+(?:hour|hr)\b", "hour"),
+        (r"/\s*(?:day)\b", "day"),
+        (r"per\s+day\b", "day"),
+        (r"/\s*(?:month|mo)\b", "month"),
+        (r"per\s+month\b", "month"),
+        (r"/\s*(?:year|yr)\b", "year"),
+        (r"per\s+(?:year|annum)\b", "year"),
+        (r"\bannual(?:ly)?\b", "year"),
+        (r"\bhourly\b", "hour"),
+        (r"\bmonthly\b", "month"),
+        (r"\byearly\b", "year"),
+        (r"\bper\s+annum\b", "year"),
+    )
+    # Hanya potongan yang memuat penanda mata uang **dan** angka yang
+    # diperiksa, supaya "/hour" dari jam kerja ("10–20 hours/week") tidak
+    # terbaca sebagai satuan gaji. Penandanya dari _CURRENCY_MARKERS, bukan
+    # tiga simbol yang di-hardcode: euro, pound, dan rupee sama-sama muncul.
+    # JSON-LD dibuang: di dalamnya ada "unitText": "YEAR" yang justru salah.
+    tanpa_ld = LD_JSON_RE.sub("\u0000", html)
+    teks_bersih = re.sub(r"<[^>]+>", "\u0000", tanpa_ld)
+    for potongan in re.split(r"\u0000+", teks_bersih):
+        if not any(ch.isdigit() for ch in potongan):
+            continue
+        if detect_currency(potongan) is None:
+            continue
+        rendah = potongan.lower()
+        for regex, satuan in pola:
+            if re.search(regex, rendah):
+                return satuan
+    return None
 
 
 def parse_detail(html: str) -> dict | None:
@@ -379,13 +571,18 @@ class RemotiveAdapter(BaseAdapter):
         return job.source_url if job.source_url else None
 
     def parse_detail(self, job: RawJob, html: str) -> RawJob:
-        """Lengkapi deskripsi, lokasi, dan **gaji bersatuan** dari JSON-LD.
+        """Lengkapi deskripsi, lokasi, dan **gaji bersatuan** dari halaman detail.
 
-        Gaji ditimpa hanya bila JSON-LD memberi periode yang jelas. Gaji dari
-        kartu sering tidak lengkap karena teksnya dipotong server (lihat
-        ``parse_salary_jsonld``), dan angka tanpa satuan lebih buruk daripada
-        angka yang tidak ditampilkan: ia tercampur dengan satuan lain dalam
-        statistik.
+        Angka diambil dari JSON-LD (terstruktur, tidak terkena pemotongan teks),
+        tetapi **satuannya dari teks yang tampil di halaman**. ``unitText``
+        Remotive terbukti salah untuk lowongan berbayar per jam: gaji
+        ``$40–$140/hour`` ditandai ``YEAR`` di JSON-LD. Lihat
+        ``baca_satuan_halaman``.
+
+        Bila halaman tidak menyebut satuan, JSON-LD dipakai apa adanya —
+        termasuk ``year`` yang memang benar untuk mayoritas lowongan — tetapi
+        gaji dari kartu yang sudah bersatuan tidak pernah ditimpa angka tanpa
+        satuan.
         """
         posting = parse_detail(html)
         if not posting:
@@ -395,12 +592,23 @@ class RemotiveAdapter(BaseAdapter):
         if deskripsi:
             job.description = deskripsi
 
-        smin, smax, mata_uang, periode = parse_salary_jsonld(posting)
+        smin, smax, mata_uang_jsonld, periode_jsonld = parse_salary_jsonld(posting)
+        periode_halaman = baca_satuan_halaman(html)
+        periode = periode_halaman or periode_jsonld
+        # JSON-LD juga berbohong soal mata uang: lowongan yang halamannya
+        # menulis "€60,000 – €75,000" ditandai "currency": "USD". Halaman
+        # menang, seperti pada satuan.
+        mata_uang = baca_mata_uang_halaman(html) or mata_uang_jsonld
+
         if periode and (smin is not None or smax is not None):
             job.salary_min = smin
             job.salary_max = smax
             job.salary_currency = mata_uang or job.salary_currency
             job.salary_period = periode
+        elif job.salary_period is None and periode_jsonld:
+            # Kartu tidak memberi satuan, JSON-LD memberi. Angkanya dari kartu
+            # (sudah terpotong tetapi cukup), satuannya dari JSON-LD.
+            job.salary_period = periode_jsonld
 
         tipe = _clean(posting.get("employmentType"))
         if tipe and not job.employment_type:

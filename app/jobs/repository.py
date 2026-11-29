@@ -331,15 +331,28 @@ def newest(limit: int = 6) -> list[dict]:
 
 
 def totals() -> dict:
-    """Angka ringkasan beranda, dihitung dari tabel yang benar-benar ada."""
+    """Angka ringkasan beranda, dihitung dari tabel yang benar-benar ada.
+
+    ``source_counts`` ikut dihitung di sini karena baris yang sama sudah
+    diambil untuk menghitung perusahaan. Query terpisah untuk membagi jumlah
+    per sumber akan menggandakan tarikan seluruh tabel hanya demi satu
+    pengelompokan yang bisa dilakukan di memori.
+    """
     klien = _client()
 
     jumlah_jobs = getattr(
         klien.table(TABLE).select("id", count="exact").execute(), "count", None
     ) or 0
 
-    slugs = klien.table(TABLE).select("company_slug").execute().data or []
-    perusahaan = {row["company_slug"] for row in slugs if row.get("company_slug")}
+    baris = klien.table(TABLE).select("company_slug,source_id").execute().data or []
+    perusahaan = {row["company_slug"] for row in baris if row.get("company_slug")}
+
+    sumber = _source_map()
+    source_counts: dict[str, int] = {}
+    for row in baris:
+        nama = sumber.get(row.get("source_id"))
+        if nama:
+            source_counts[nama] = source_counts.get(nama, 0) + 1
 
     # Kategori berasal dari `clusters` yang diisi `python -m scraper cluster`
     # (PRD-05). Tanpa clustering, angkanya nol — bukan jumlah kategori yang
@@ -352,6 +365,7 @@ def totals() -> dict:
         "total_jobs": jumlah_jobs,
         "total_companies": len(perusahaan),
         "total_categories": jumlah_kategori,
+        "source_counts": source_counts,
     }
 
 

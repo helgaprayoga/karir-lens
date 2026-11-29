@@ -48,6 +48,10 @@
   --ai-from: #c4b5fd;
   --ai-to: #93c5fd;
 
+  /* Teks di atas gradien AI (--ai-from/--ai-to). Ujung terang gradien masih
+     memberi 8.66:1. */
+  --ai-ink: #1e1b4b;
+
   /* Skeleton (state loading, R-04-06) */
   --skeleton-a: #eff1f4;
   --skeleton-b: #e4e8ed;

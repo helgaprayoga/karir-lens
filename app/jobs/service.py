@@ -354,22 +354,37 @@ def get_job(job_id: int, user_id: int | None = None) -> dict:
 
 
 def get_home(user_id: int | None = None) -> dict:
-    """Beranda: ``stats``, ``categories``, dan ``sparkline``.
+    """Beranda: satu paket data untuk seluruh permukaan depan.
 
-    ``latest`` sengaja tidak ada: beranda tidak lagi menampilkan kartu lowongan
-    (itu tugas ``/jobs``), dan mengambil enam baris untuk sesuatu yang tidak
-    dirender hanya menambah satu perjalanan ke database.
+    Beranda adalah halaman *persuasi*, bukan katalog kedua. Kartu lowongan
+    tetap milik ``/jobs``; yang diambil di sini adalah bahan yang membuktikan
+    produk bekerja tanpa memindahkan katalog ke depan:
 
-    ``categories`` diambil dari ``app.insights.service``, bukan dihitung ulang
-    di sini: kategori adalah hasil clustering, dan menghitungnya di dua tempat
-    akan menghasilkan dua angka yang bisa berbeda. Impor dilakukan di dalam
-    fungsi karena ``insights`` sudah mengimpor ``app.jobs`` (menghindari
-    impor melingkar di tingkat modul).
+    - ``stats``      jumlah lowongan, perusahaan, kategori, dan pembagian
+                     per sumber — menjawab "kenapa tiga situs kalau ada ini".
+    - ``sparkline``  lowongan masuk per hari selama sepekan terakhir. Sudah
+                     dihitung sejak PRD-04 tetapi belum pernah dirender.
+    - ``categories`` hasil clustering, dipakai sebagai pintu masuk per peran.
+    - ``skills``     skill yang paling sering diminta, dipakai sebagai chip
+                     pencarian sekali klik.
+
+    Statistik gaji sengaja **tidak** ada di sini: gaji punya halaman sendiri
+    (``/insights``), dan beranda yang menampilkan median gaji mengundang
+    pembacaan angka gabungan lintas mata uang — yang tidak bermakna.
+
+    Seluruh bagian diambil dari service modul masing-masing, bukan query baru:
+    angka yang tampil di beranda harus sama dengan angka di /insights dan
+    /jobs, dan dua query terpisah untuk hal yang sama bisa berbeda hasilnya.
+
+    Impor dilakukan di dalam fungsi karena ``insights`` sudah mengimpor
+    ``app.jobs`` (menghindari impor melingkar di tingkat modul).
     """
     from app.insights import service as insights_service
 
+    stats = repository.totals()
     return {
-        "stats": repository.totals(),
+        "stats": stats,
         "categories": insights_service.get_categories(),
         "sparkline": repository.posted_sparkline(days=7),
+        "skills": insights_service.get_top_skills(limit=8),
     }

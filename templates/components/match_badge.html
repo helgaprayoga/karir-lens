@@ -3,9 +3,15 @@
   Skor TIDAK boleh tampil tanpa alasan. Partial ini selalu membutuhkan
   `reasons`; bila kosong, badge tidak dirender sama sekali.
 
+  `reasons` berisi **kalimat** yang sudah utuh dari recommender.score()
+  (mis. "Cocok pada 3 skill: git, python, sql"), bukan daftar nama skill.
+  Template karena itu hanya menggabungkannya — tidak menghitung panjangnya dan
+  tidak menambahkan awalan "Cocok pada N skill" lagi. Dulu keduanya dilakukan,
+  sehingga kartu menampilkan "Cocok pada 1 skill: Cocok pada 1 skill: python".
+
   Parameter:
     score    int 0..100
-    reasons  list[string]
+    reasons  list[string]  kalimat alasan, sudah lengkap
 #}
 
 {% from "components/icons.html" import icon_ai %}
@@ -15,6 +21,6 @@
   {%- if score is not none and reasons -%}
     {%- set tier = "match-high" if score >= 75 else ("match-mid" if score >= 50 else "match-low") -%}
     <span class="match {{ tier }}">{{ icon_ai() }}{{ score }}% cocok</span>
-    <p class="match-reason">Cocok pada <b>{{ reasons|length }} skill</b>: {{ reasons|join(", ") }}</p>
+    <p class="match-reason">{{ reasons|join(". ") }}</p>
   {%- endif -%}
 {%- endmacro %}

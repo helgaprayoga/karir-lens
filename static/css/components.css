@@ -1149,9 +1149,14 @@ a.tag:hover {
   margin-bottom: var(--space-3);
 }
 
-/* Pintasan di beranda: pengganti daftar lowongan yang dulu diulang di sana. */
+/* Pintasan di beranda: pengganti daftar lowongan yang dulu diulang di sana.
+   Grid ditulis di sini, bukan hanya grid-template-columns, karena .home-paths
+   dipakai tanpa .cards — tanpa `display: grid`, kolomnya tidak pernah berlaku
+   dan kartunya menumpuk vertikal. */
 .home-paths {
+  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--gap-card);
 }
 
 .home-path {

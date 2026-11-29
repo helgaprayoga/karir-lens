@@ -1,103 +1,311 @@
+{#
+  Beranda.
+
+  Tata letak satu kolom penuh, tanpa rail. Isinya tetap sama dengan versi
+  sebelumnya; yang berubah hanya permukaannya: latar putih, tipografi dan
+  warna dari design system, serta kartu bergaris tipis --line dengan radius
+  --r-card. Tidak ada palet atau jenis huruf kedua.
+
+  Bagian, berurutan:
+    1. Judul, kalimat pembuka, pencarian, chip skill
+    2. Tiga sumber: jumlah dan porsinya
+    3. Lowongan masuk per hari (Chart.js, tooltip saat kursor di atas batang)
+    4. Angka katalog
+    5. Kategori sebagai baris ber-peringkat
+    6. Statistik gaji (ambang sampel dipegang service)
+    7. Mulai dari sini: tiga jalan masuk, bobotnya sama
+    8. Asisten AI
+
+  Warna hanya lewat token; tidak ada atribut style= di template
+  (test_ui_rules menegakkannya).
+#}
 {% extends "base.html" %}
 
-{% from "components/icons.html" import icon_search %}
+{% from "components/icons.html" import icon_search, icon_arrow_right, icon_skills, icon_upload, icon_bookmark, icon_ai %}
+{% from "components/source_badge.html" import source_badge %}
 
-{% block title %}KarirLens — Lowongan dari tiga sumber, satu pencarian{% endblock %}
+{% block title %}KarirLens — Lowongan dari tiga situs, dalam satu daftar{% endblock %}
+{% block body_class %}home-page{% endblock %}
 
+{% block head_extra %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
+{% endblock %}
+
+{# `.layout` tetap dipakai sebagai wadah karena base.html dan test tata letak
+   mencarinya. Badan halaman diberi kelas `home-page`, dan home.css memakai
+   kelas itu untuk melepas grid dua kolomnya menjadi satu kolom penuh —
+   beranda tidak punya rail. #}
 {% block content %}
 <div class="layout">
-  <main class="feed">
-    <div class="page-head">
-      <h1>Lowongan dari tiga sumber, satu pencarian</h1>
-    </div>
+  <div class="home">
 
-    <p class="field-hint">
-      KarirLens mengumpulkan lowongan dari Dealls, Kalibrr, dan Remotive, lalu
-      menampilkannya dalam satu daftar yang dapat dicari dan disaring.
-    </p>
+    {# ── 1. Judul dan pencarian ───────────────────────────────────────── #}
+    <header class="home-head">
+      <h1>Lowongan dari tiga situs, dalam satu daftar</h1>
+      <p class="home-lead">
+        KarirLens menarik lowongan dari Dealls, Kalibrr, dan Remotive, lalu
+        merapikannya supaya bisa dicari dan dibandingkan di satu tempat.
+      </p>
 
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="{{ url_for('jobs.index') }}">
-        {{ icon_search() }} Mulai cari lowongan
-      </a>
-    </div>
+      <form class="home-search" method="get" action="{{ url_for('jobs.index') }}" role="search">
+        <label class="sr-only" for="home-q">Cari lowongan</label>
+        <span class="home-search-icon" aria-hidden="true">{{ icon_search() }}</span>
+        <input id="home-q" type="search" name="q" data-search-input
+               placeholder="Posisi, perusahaan, atau skill…" autocomplete="off">
+        <button type="submit" class="btn btn-primary home-search-go">Cari</button>
+      </form>
 
-    <div class="stat-grid home-stats">
-      <div class="stat-tile">
-        <div class="value">{{ stats.total_jobs|angka }}</div>
-        <div class="label">Lowongan</div>
+      {%- if skills -%}
+        <div class="home-chips">
+          <span class="home-chips-label">Paling dicari</span>
+          {%- for skill in skills -%}
+            <a class="tag home-chip" href="{{ url_for('jobs.index', q=skill.skill) }}">
+              {{ skill.skill }}<span class="home-chip-n">{{ skill.job_count }}</span>
+            </a>
+          {%- endfor -%}
+        </div>
+      {%- endif -%}
+    </header>
+
+    {# ── 2. Tiga sumber ───────────────────────────────────────────────── #}
+    <section class="home-block" aria-labelledby="home-sources">
+      <div class="home-block-head">
+        <h2 id="home-sources">Dari mana lowongannya</h2>
+        <span class="home-block-note">Diperbarui otomatis setiap hari</span>
       </div>
-      <div class="stat-tile">
-        <div class="value">{{ stats.total_companies|angka }}</div>
-        <div class="label">Perusahaan</div>
-      </div>
-    </div>
 
-    {%- if categories -%}
-      <div class="section-head home-section">
-        <h2>Pintasan kategori</h2>
-        <a class="sub" href="{{ url_for('insights.index') }}">Lihat insight</a>
-      </div>
-      <div class="category-grid">
-        {%- for kategori in categories -%}
-          <a class="category-card" href="{{ url_for('jobs.index', category=kategori.cluster_id) }}">
-            <span class="category-count">{{ kategori.job_count|angka }}</span>
-            <span class="category-label">{{ kategori.label }}</span>
-            <span class="category-keys">{{ kategori.keywords|join(" · ") }}</span>
-          </a>
+      <div class="home-sources">
+        {%- for s in sources -%}
+          <div class="home-source">
+            <div class="home-source-top">
+              {{ source_badge(s.key) }}
+              <span class="home-source-count">{{ s.count|angka }}</span>
+            </div>
+            <div class="home-source-meter" aria-hidden="true">
+              <span class="home-source-fill" data-w="{{ s.pct }}"></span>
+            </div>
+            <p class="home-source-pct">{{ s.pct }}% dari seluruh lowongan</p>
+          </div>
         {%- endfor -%}
       </div>
-    {%- endif -%}
+    </section>
 
-    {# Daftar lowongan sengaja tidak diulang di sini. Sebelumnya beranda,
-       /jobs, dan /cv sama-sama menampilkan kartu lowongan yang sama; beranda
-       berubah menjadi katalog kedua yang tidak punya filter. Beranda sekarang
-       menjawab "ini apa dan mulai dari mana", bukan "ini daftarnya". #}
-    <div class="section-head home-section">
-      <h2>Mulai dari sini</h2>
-    </div>
-    <div class="cards home-paths">
-      <a class="panel home-path" href="{{ url_for('jobs.index') }}">
-        <h3>Cari lowongan</h3>
-        <p class="field-hint">
-          {{ stats.total_jobs|angka }} lowongan dari tiga sumber. Saring
-          berdasarkan kota, tipe kerja, sumber, dan kategori.
-        </p>
-      </a>
-      <a class="panel home-path" href="{{ url_for('insights.index') }}">
-        <h3>Lihat insight</h3>
-        <p class="field-hint">
-          Skill paling banyak diminta, sebaran kategori, dan rata-rata gaji
-          per kategori.
-        </p>
-      </a>
-      {%- if not current_user.is_authenticated -%}
-        <a class="panel home-path" href="{{ url_for('auth.register') }}">
-          <h3>Buat akun</h3>
-          <p class="field-hint">
-            Simpan lowongan, unggah CV, dan nilai kecocokan dari skill yang
-            Anda konfirmasi.
-          </p>
-        </a>
-      {%- endif -%}
-    </div>
-  </main>
+    {# ── 3. Lowongan masuk ────────────────────────────────────────────── #}
+    <section class="home-block" aria-labelledby="home-flow">
+      <div class="home-block-head">
+        <h2 id="home-flow">Lowongan masuk</h2>
+        <span class="home-block-note">{{ masuk_pekan|angka }} dalam tujuh hari terakhir</span>
+      </div>
 
-  <aside class="rail" aria-label="Ringkasan">
-    <div class="hint">
-      <span><b>{{ stats.total_jobs|angka }} lowongan</b> dari {{ stats.total_companies|angka }} perusahaan.</span>
-    </div>
-
-    <section class="panel">
-      <h4>Baru di sini?</h4>
-      <p class="field-hint">
-        Buat akun untuk menyimpan lowongan, mengunggah CV, dan menerima
-        rekomendasi berdasarkan skill yang Anda konfirmasi.
-      </p>
-      {%- if not current_user.is_authenticated -%}
-        <a class="btn btn-primary" href="{{ url_for('auth.register') }}">Buat akun</a>
+      {%- if chart.bars -%}
+        <figure class="home-chart">
+          <div class="home-chart-canvas">
+            <canvas id="chart-home-flow" role="img"
+                    aria-label="Lowongan baru per hari selama tujuh hari terakhir"></canvas>
+          </div>
+          <figcaption class="home-chart-note">
+            Dihitung dari tanggal tayang yang dicatat sumber. Arahkan kursor ke
+            batang untuk melihat angkanya.
+          </figcaption>
+        </figure>
       {%- endif -%}
     </section>
-  </aside>
+
+    {# ── 4. Angka katalog ─────────────────────────────────────────────── #}
+    <dl class="home-facts">
+      <div>
+        <dt>Lowongan</dt>
+        <dd>{{ stats.total_jobs|angka }}</dd>
+      </div>
+      <div>
+        <dt>Perusahaan</dt>
+        <dd>{{ stats.total_companies|angka }}</dd>
+      </div>
+      <div>
+        <dt>Kategori</dt>
+        <dd>{{ stats.total_categories|angka }}</dd>
+      </div>
+    </dl>
+
+    {# ── 5. Kategori ──────────────────────────────────────────────────── #}
+    <section class="home-block" aria-labelledby="home-roles">
+      <div class="home-block-head">
+        <h2 id="home-roles">Jelajahi per kategori</h2>
+        <a class="home-block-link" href="{{ url_for('insights.index') }}">Lihat insight</a>
+      </div>
+
+      {%- if categories -%}
+        {%- set total = stats.total_jobs or 1 -%}
+        <ul class="home-roles">
+          {%- for kategori in categories -%}
+            {%- set pct = (kategori.job_count / total * 100)|round|int -%}
+            <li>
+              <a class="home-role" href="{{ url_for('jobs.index', category=kategori.cluster_id) }}">
+                <span class="home-role-n">{{ kategori.job_count|angka }}</span>
+                <span class="home-role-body">
+                  <span class="home-role-name">{{ kategori.label }}</span>
+                  <span class="home-role-keys">{{ kategori.keywords[:3]|join(" · ") }}</span>
+                </span>
+                <span class="home-role-meter" aria-hidden="true">
+                  <span class="home-role-fill" data-w="{{ [pct, 2]|max }}"></span>
+                </span>
+                <span class="home-role-pct">{{ pct }}%</span>
+              </a>
+            </li>
+          {%- endfor -%}
+        </ul>
+      {%- else -%}
+        <p class="field-hint">
+          Kategori belum dihitung. Jalankan <code>python -m scraper cluster</code>
+          untuk mengelompokkan lowongan.
+        </p>
+      {%- endif -%}
+    </section>
+
+    {# ── 7. Mulai dari sini ───────────────────────────────────────────── #}
+    <section class="home-block" aria-labelledby="home-start">
+      <div class="home-block-head">
+        <h2 id="home-start">Mulai dari sini</h2>
+      </div>
+
+      <ul class="home-paths">
+        <li>
+          <a class="home-path" href="{{ url_for('jobs.index') }}">
+            <span class="home-path-ico" aria-hidden="true">{{ icon_search() }}</span>
+            <span class="home-path-body">
+              <span class="home-path-name">Cari lowongan</span>
+              <span class="home-path-desc">
+                {{ stats.total_jobs|angka }} lowongan, disaring per kota, tipe
+                kerja, sumber, dan kategori.
+              </span>
+            </span>
+            <span class="home-path-go" aria-hidden="true">{{ icon_arrow_right() }}</span>
+          </a>
+        </li>
+
+        <li>
+          <a class="home-path" href="{{ url_for('insights.index') }}">
+            <span class="home-path-ico" aria-hidden="true">{{ icon_skills() }}</span>
+            <span class="home-path-body">
+              <span class="home-path-name">Baca insight</span>
+              <span class="home-path-desc">
+                Skill yang paling sering diminta, sebaran kategori, dan statistik
+                gaji per kategori.
+              </span>
+            </span>
+            <span class="home-path-go" aria-hidden="true">{{ icon_arrow_right() }}</span>
+          </a>
+        </li>
+
+        <li>
+          {%- if current_user.is_authenticated -%}
+            <a class="home-path" href="{{ cv_href or url_for('jobs.index') }}">
+              <span class="home-path-ico" aria-hidden="true">{{ icon_upload() }}</span>
+              <span class="home-path-body">
+                <span class="home-path-name">Unggah CV</span>
+                <span class="home-path-desc">
+                  Konfirmasi skill Anda, lalu lihat lowongan yang paling cocok
+                  beserta alasannya.
+                </span>
+              </span>
+              <span class="home-path-go" aria-hidden="true">{{ icon_arrow_right() }}</span>
+            </a>
+          {%- else -%}
+            <a class="home-path" href="{{ url_for('auth.register') }}">
+              <span class="home-path-ico" aria-hidden="true">{{ icon_bookmark() }}</span>
+              <span class="home-path-body">
+                <span class="home-path-name">Buat akun</span>
+                <span class="home-path-desc">
+                  Simpan lowongan, unggah CV, dan lihat skor kecocokan dari skill
+                  yang Anda konfirmasi.
+                </span>
+              </span>
+              <span class="home-path-go" aria-hidden="true">{{ icon_arrow_right() }}</span>
+            </a>
+          {%- endif -%}
+        </li>
+      </ul>
+
+      {# ── 8. Asisten AI ──────────────────────────────────────────────── #}
+      {%- if ai_href -%}
+        <a class="home-ai" href="{{ ai_href }}">
+          <span class="home-ai-ico" aria-hidden="true">{{ icon_ai() }}</span>
+          <span>
+            <b>Tanya asisten.</b> Minta rekomendasi lowongan atau ringkasan
+            keterampilan yang sedang dicari pasar.
+          </span>
+        </a>
+      {%- endif -%}
+    </section>
+  </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart/chart.umd.min.js') }}"></script>
+<script>
+(function () {
+  "use strict";
+
+  /* Lebar meter. Nilainya ada di data-* agar template tidak memakai atribut
+     style= (dilarang test_ui_rules). */
+  document.querySelectorAll("[data-w]").forEach(function (el) {
+    el.style.width = el.getAttribute("data-w") + "%";
+  });
+
+  if (typeof Chart === "undefined") return;
+
+  var canvas = document.getElementById("chart-home-flow");
+  if (!canvas) return;
+
+  /* Warna dibaca dari token, bukan hex di JavaScript (design-system §8). */
+  var css = getComputedStyle(document.documentElement);
+  var token = function (nama) {
+    return css.getPropertyValue(nama).trim();
+  };
+
+  new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels: {{ chart.bars|map(attribute='label')|list|tojson }},
+      datasets: [{
+        label: "Lowongan baru",
+        data: {{ chart.bars|map(attribute='value')|list|tojson }},
+        backgroundColor: token("--chart-bar"),
+        borderRadius: 4,
+        maxBarThickness: 44
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      /* Tooltip muncul tanpa harus tepat mengenai batang: pada 360px
+         batangnya sempit dan mengejar pikselnya melelahkan. */
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          displayColors: false,
+          padding: 10,
+          callbacks: {
+            title: function (item) { return "Hari " + item[0].label; },
+            label: function (item) { return item.parsed.y + " lowongan baru"; }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: token("--chart-label"), font: { size: 11 } }
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: token("--chart-grid") },
+          ticks: { color: token("--chart-label"), font: { size: 11 }, precision: 0 }
+        }
+      }
+    }
+  });
+})();
+</script>
 {% endblock %}

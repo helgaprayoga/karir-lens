@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
   {% block head_extra %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#konten">Lompat ke konten</a>
 
   <div class="shell">

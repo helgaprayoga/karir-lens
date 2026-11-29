@@ -575,6 +575,185 @@ def test_remotive_detail_keeps_salary_without_unit() -> None:
     assert hasil.salary_min == 50.0
 
 
+# --- Regresi: JSON-LD Remotive berbohong soal satuan ----------------------
+
+def test_remotive_page_unit_beats_jsonld() -> None:
+    """Satuan dari teks halaman menang atas ``unitText`` JSON-LD.
+
+    Terukur pada ``chip-design-engineer-6752277`` (29 Nov 2026): halaman
+    menampilkan ``$40–$140/hour`` di kartu, ringkasan, dan badan deskripsi,
+    sementara ``baseSalary`` menyebut ``"unitText": "YEAR"``. Mempercayai
+    JSON-LD menyimpan gaji per jam sebagai gaji per tahun — meleset tiga orde
+    besaran, dan merusak setiap statistik gaji yang memakainya.
+    """
+    from scraper.adapters.base import RawJob
+    from scraper.adapters.remotive import RemotiveAdapter, baca_satuan_halaman
+
+    html = (
+        '<span class="job-tile-salary">$40–$140/hour</span>'
+        '<script type="application/ld+json">'
+        '{"@type":"JobPosting","title":"Chip Design Engineer","baseSalary":'
+        '{"currency":"USD","value":{"minValue":40,"maxValue":140,'
+        '"unitText":"YEAR"}}}'
+        "</script>"
+    )
+
+    assert baca_satuan_halaman(html) == "hour"
+
+    hasil = RemotiveAdapter(http=object()).parse_detail(
+        RawJob(title="Chip Design Engineer", source_url="https://remotive.com/x"), html
+    )
+
+    assert hasil.salary_min == 40
+    assert hasil.salary_max == 140
+    assert hasil.salary_period == "hour", "satuan JSON-LD tidak boleh menimpa halaman"
+
+
+def test_remotive_page_unit_reads_visible_text() -> None:
+    """Satuan dibaca dari teks bergaya gaji, bukan dari sembarang "/hour".
+
+    "Commitment: 10–20 hours/week" bukan gaji. Hanya potongan yang memuat
+    penanda mata uang yang boleh menentukan satuan.
+    """
+    from scraper.adapters.remotive import baca_satuan_halaman
+
+    assert baca_satuan_halaman("<p>Commitment: 10–20 hours/week</p>") is None
+    assert baca_satuan_halaman("<p>Compensation: $40–$140/hour</p>") == "hour"
+    assert baca_satuan_halaman("<p>$120,000 - $150,000 per year</p>") == "year"
+    assert baca_satuan_halaman("<p>€3.500 per month</p>") == "month"
+    assert baca_satuan_halaman("") is None
+
+
+def test_remotive_salary_thousands_separator() -> None:
+    """``$130,000`` adalah 130 ribu, bukan 130.
+
+    Koma pada gaji Remotive adalah pemisah ribuan. Membacanya sebagai desimal
+    membuat setiap gaji AS yang ditulis lengkap menyusut seribu kali — dan
+    itulah yang tampil di beranda sebagai "127.500" untuk gaji 127.500.000.
+    """
+    from scraper.adapters.remotive import parse_salary as parse_remotive_salary
+
+    assert parse_remotive_salary("$130,000-$140,000") == (130000.0, 140000.0, "USD", None)
+    assert parse_remotive_salary("$3,500 - $4,000") == (3500.0, 4000.0, "USD", None)
+    assert parse_remotive_salary("$1,200.50") == (1200.5, None, "USD", None)
+    assert parse_remotive_salary("$170k - $200k") == (170000.0, 200000.0, "USD", None)
+    assert parse_remotive_salary("$40–$140/hour") == (40.0, 140.0, "USD", "hour")
+
+
+# --- Mata uang: bukan hanya dolar ----------------------------------------
+
+def test_remotive_currency_markers() -> None:
+    """Euro, pound, rupee, dan real terbaca sebagai mata uangnya sendiri.
+
+    Survei 29 Nov 2026 atas 16 kategori Remotive menemukan $ 38, € 3, £ 2 di
+    kartu. Adapter lama hanya mengenal ``$``/``€``/``£`` di **posisi pertama**
+    teks, sehingga "OTE $25k - $35k" dan "₹300,000 / month" dilewati sama
+    sekali, dan "R$ 8.000" terbaca sebagai dolar.
+    """
+    from scraper.adapters.remotive import parse_salary as parse_remotive_salary
+
+    assert parse_remotive_salary("€60,000 – €75,000") == (60000.0, 75000.0, "EUR", None)
+    assert parse_remotive_salary("€60,000 per year") == (60000.0, None, "EUR", "year")
+    assert parse_remotive_salary("£100,000 per year") == (100000.0, None, "GBP", "year")
+    assert parse_remotive_salary("₹300,000 / month") == (300000.0, None, "INR", "month")
+
+
+def test_remotive_currency_code_not_confused_with_symbol() -> None:
+    """``R$`` adalah real Brasil, bukan dolar.
+
+    Penanda diperiksa dari yang terpanjang: tanpa itu, pencarian ``$`` lebih
+    dulu menemukan bagian "$" dari "R$" dan gaji Brasil tersimpan sebagai USD.
+    """
+    from scraper.adapters.remotive import parse_salary as parse_remotive_salary
+
+    # Titik pada real adalah pemisah ribuan.
+    assert parse_remotive_salary("R$ 8.000 - R$ 12.000") == (8000.0, 12000.0, "BRL", None)
+
+
+def test_remotive_salary_word_prefix_still_detected() -> None:
+    """"OTE $25k - $35k" adalah gaji, bukan lokasi.
+
+    Kartu gaji tidak selalu diawali simbol. Adapter lama mensyaratkan karakter
+    pertama adalah ``$``/``€``/``£``, sehingga gaji berawalan kata ("OTE",
+    "From", "Up to") hilang tanpa jejak.
+    """
+    from bs4 import BeautifulSoup
+
+    from scraper.adapters.remotive import parse_card
+
+    html = (
+        '<li data-joburl="https://remotive.com/remote/jobs/x/dev-99">'
+        '<div class="job-tile-title">Dev • Acme</div>'
+        '<span class="tag-small">OTE $25k - $35k</span>'
+        '<div class="tag-small">USA</div></li>'
+    )
+    li = BeautifulSoup(html, "html.parser").select_one("li[data-joburl]")
+    job = parse_card(li)
+
+    assert job is not None
+    assert (job.salary_min, job.salary_max) == (25000.0, 35000.0)
+    assert job.salary_currency == "USD"
+    # Lokasi tetap lokasi, bukan tertukar menjadi gaji.
+    assert job.location == "USA"
+
+
+def test_remotive_period_allows_space_after_slash() -> None:
+    """"$300,000 / month" sama sahnya dengan "$300,000/month"."""
+    from scraper.adapters.remotive import parse_salary as parse_remotive_salary
+
+    assert parse_remotive_salary("$300,000 / month")[3] == "month"
+    assert parse_remotive_salary("$300,000/month")[3] == "month"
+    assert parse_remotive_salary("$40 / hour")[3] == "hour"
+
+
+def test_remotive_page_currency_beats_jsonld() -> None:
+    """Mata uang dari teks halaman menang atas ``currency`` JSON-LD.
+
+    Terukur pada ``full-stack-developer-6752262`` (29 Nov 2026): halaman menulis
+    ``€60,000 – €75,000 gross per year``, tetapi ``baseSalary`` menyebut
+    ``"currency": "USD"``. Euro tersimpan sebagai dolar, lalu ikut mencemari
+    median USD.
+    """
+    from scraper.adapters.base import RawJob
+    from scraper.adapters.remotive import RemotiveAdapter, baca_mata_uang_halaman
+
+    html = (
+        "<p>Salary: €60,000 – €75,000 gross per year</p>"
+        '<script type="application/ld+json">'
+        '{"@type":"JobPosting","baseSalary":{"currency":"USD",'
+        '"value":{"minValue":60000,"maxValue":75000,"unitText":"YEAR"}}}'
+        "</script>"
+    )
+
+    assert baca_mata_uang_halaman(html) == "EUR"
+
+    hasil = RemotiveAdapter(http=object()).parse_detail(
+        RawJob(title="Full-Stack Developer", source_url="https://remotive.com/x"), html
+    )
+
+    assert hasil.salary_currency == "EUR"
+    assert (hasil.salary_min, hasil.salary_max) == (60000.0, 75000.0)
+
+
+def test_remotive_page_currency_ignores_jsonld_blob() -> None:
+    """Blok JSON-LD sendiri tidak boleh dibaca sebagai teks halaman.
+
+    Tanpa membuangnya, potongan pertama yang memuat angka + mata uang adalah
+    ``{"currency": "USD", ...}`` — justru nilai yang salah, dan ia menang
+    sebelum teks euro yang sesungguhnya.
+    """
+    from scraper.adapters.remotive import baca_mata_uang_halaman
+
+    html = (
+        '<script type="application/ld+json">'
+        '{"@type":"JobPosting","baseSalary":{"currency":"USD",'
+        '"value":{"minValue":60000,"maxValue":75000}}}'
+        "</script>"
+        "<p>Salary: €60,000 – €75,000</p>"
+    )
+    assert baca_mata_uang_halaman(html) == "EUR"
+
+
 # --- R-02-06 / R-02-08 / R-02-10: runner --------------------------------
 
 def test_failure_isolation(monkeypatch) -> None:

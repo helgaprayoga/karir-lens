@@ -719,25 +719,30 @@ def test_active_count_includes_category(catalog) -> None:
 # --- Beranda: pintasan kategori -----------------------------------------
 
 def test_home_shows_category_shortcuts(catalog) -> None:
-    """Beranda menampilkan pintasan kategori dari hasil clustering (PRD-F02 §3)."""
+    """Beranda menampilkan pintasan kategori dari hasil clustering (PRD-F02 §3).
+
+    Kategori dirender sebagai baris ber-peringkat (``.home-role``). Yang diuji
+    tetap sama: setiap kategori hasil clustering tampil, berlabel, dan dapat
+    diklik.
+    """
     body = _html(catalog.get("/"))
 
-    assert "Pintasan kategori" in body
-    assert body.count('class="category-card"') == 2
+    assert "Jelajahi per kategori" in body
+    assert body.count('class="home-role"') == 2
     assert "Data &amp; Ai &amp; Python" in body
 
 
 def test_category_link_returns_results(catalog) -> None:
     """Tautan kartu beranda benar-benar menghasilkan lowongan.
 
-    Ini menutup bug `?q=<label>`: kartu yang menaut ke pencarian kosong lebih
+    Ini menutup bug ``?q=<label>``: kartu yang menaut ke pencarian kosong lebih
     buruk daripada tidak ada kartu.
     """
     import re
 
     body = _html(catalog.get("/"))
-    tautan = re.findall(r'class="category-card" href="([^"]+)"', body)
-    assert tautan, "kartu kategori tidak punya tautan"
+    tautan = re.findall(r'class="home-role" href="([^"]+)"', body)
+    assert tautan, "baris kategori tidak punya tautan"
 
     for href in tautan:
         hasil = catalog.get(href)
