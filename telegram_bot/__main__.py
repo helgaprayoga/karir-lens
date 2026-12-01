@@ -84,11 +84,10 @@ def cmd_notify(args) -> int:
         # Saat dijalankan manual, diam terlihat seperti bot rusak. Saat
         # terjadwal, diam adalah perilaku yang benar — tidak ada yang perlu
         # dikabarkan.
-        alasan = (
-            "batas 24 jam sudah terpakai (pakai --abaikan-batas untuk menguji)"
-            if not args.abaikan_batas
-            else f"tidak ada lowongan cocok dalam {args.jam} jam terakhir"
-        )
+        if not args.abaikan_batas:
+            alasan = "batas 10 lowongan per 24 jam sudah terpakai"
+        else:
+            alasan = f"tidak ada lowongan yang cocok dalam {args.jam} jam terakhir"
         print(f"Tidak ada pesan dikirim: {alasan}")
 
         if args.manual and args.chat_id:
@@ -179,16 +178,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--jam",
         type=int,
         default=24,
-        help="Jendela lowongan baru dalam jam (bawaan 24). Untuk pelanggan yang "
-             "sudah pernah menerima, jendela sesungguhnya adalah sejak kiriman "
-             "terakhir mereka.",
+        help="Jendela lowongan dalam jam (bawaan 24). Setiap eksekusi selalu "
+             "memakai jendela penuh ini, bukan sejak kiriman terakhir.",
     )
     notify.add_argument(
         "--abaikan-batas",
         action="store_true",
-        help="Abaikan batas harian. Hanya untuk pengujian: tanpa ini, sekali "
-             "menerima 10 notifikasi, eksekusi berikutnya pada hari yang sama "
-             "tidak mengirim apa pun.",
+        help="Abaikan batas 10 lowongan per 24 jam. Hanya untuk pengujian.",
     )
     notify.add_argument(
         "--manual",

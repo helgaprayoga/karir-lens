@@ -22,7 +22,7 @@ on:
   schedule:
     # 15:30 UTC = 22:30 WIB. Cron GitHub SELALU UTC, dan WIB = UTC+7.
     # Menit :30 sengaja, bukan :00 — menit nol adalah antrean terpadat.
-    - cron: "15 17 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch: {}
 
 # Satu eksekusi pada satu waktu. Dua run yang tumpang tindih akan mengirim

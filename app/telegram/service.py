@@ -350,29 +350,24 @@ def kirim_notifikasi(
 ) -> dict:
     """Kirim lowongan baru ke seluruh pelanggan aktif.
 
-    **Jendela waktu, bukan hari kalender.** Lowongan yang dikirim adalah yang
-    terbit **setelah kiriman terakhir ke chat itu**, dibatasi paling jauh
-    ``jam`` ke belakang. Dengan begitu:
+    **Setiap eksekusi menampilkan jendela penuh ``jam`` jam terakhir**, disaring
+    preferensi dan skill. Bukan "sejak kiriman terakhir".
 
-    - Jadwal pukul 07:00 mengirim lowongan sejak 07:00 kemarin sampai 07:00
-      hari ini — bukan hanya 00:00–07:00.
-    - Jadwal yang diubah-ubah (07:00, lalu 21:00) tetap mengirim rentang yang
-      bersambung; tidak ada lowongan yang terlewat maupun terkirim dua kali.
+    Alasannya: header pesan menyatakan "masuk dalam 24 jam terakhir", dan
+    jendela yang lebih sempit membuat pernyataan itu bohong. Pengguna juga
+    mengira botnya rusak ketika eksekusi kedua hanya berisi nol atau satu
+    lowongan padahal ada 60 lebih dalam sehari.
 
-    ``sent_ids`` tetap dipakai sebagai pengaman terakhir: kalau jendela
-    tumpang tindih, lowongan yang sudah pernah dikirim tidak dikirim lagi.
+    Konsekuensi yang diterima: lowongan yang sama dapat muncul lagi pada
+    eksekusi berikutnya dalam hari yang sama. Untuk jadwal sekali sehari itu
+    tidak terasa; bila jadwalnya beberapa kali sehari, ``sent_ids`` tetap
+    mencegah duplikat dalam **satu** eksekusi.
 
-    ``abaikan_batas`` mematikan batas harian per pelanggan. Disediakan **hanya**
-    untuk pengujian manual (``--abaikan-batas``): tanpa itu, sekali menerima
-    10 notifikasi, eksekusi berikutnya pada hari yang sama akan diam, dan itu
-    terlihat seperti bot rusak.
+    ``abaikan_batas`` mematikan batas harian per pelanggan — hanya untuk
+    pengujian.
 
-    ``batas_total`` membatasi jumlah pesan dalam **satu eksekusi**, lintas
-    pelanggan. ``limit`` hanya membatasi per pelanggan; tanpa batas total, 100
-    pelanggan berarti 1000 pesan berturut-turut dan Telegram membalas 429
-    lalu memblokir bot untuk sementara. Pelanggan yang belum terlayani akan
-    mendapatkannya pada eksekusi berikutnya, karena ``sent_ids`` membuat
-    pengiriman bersifat melanjutkan.
+    ``batas_total`` membatasi satu eksekusi lintas pelanggan agar Telegram tidak
+    membalas 429 (100 pelanggan × 10 pesan = 1000 pesan berturut-turut).
 
     Kembalian berupa ringkasan untuk dicetak ke log Actions.
     """
@@ -383,8 +378,6 @@ def kirim_notifikasi(
         logger.info("Notifikasi: tidak ada pelanggan aktif.")
         return {"subscribers": 0, "sent": 0, "failed": 0, "jobs": 0, "kosong": True}
 
-    # Kandidat diambil sekali untuk semua pelanggan, memakai jendela terlebar.
-    # Penyaringan per pelanggan memakai batas waktunya sendiri di bawah.
     lowongan = jobs_service.lowongan_terbaru(jam=jam)
     logger.info("Notifikasi: %d lowongan terbit dalam %d jam terakhir.", len(lowongan), jam)
 
@@ -397,8 +390,6 @@ def kirim_notifikasi(
         chat_id = langganan["chat_id"]
 
         if terkirim >= batas_total:
-            # Kuota eksekusi habis. Pelanggan berikutnya dilayani pada eksekusi
-            # selanjutnya; `sent_ids` membuat pengiriman bersifat melanjutkan.
             dipotong = True
             logger.warning(
                 "Batas total %d pesan per eksekusi tercapai; pelanggan berikutnya "
@@ -408,8 +399,6 @@ def kirim_notifikasi(
             break
 
         try:
-            sudah = repository.sent_job_ids(chat_id)
-
             if not abaikan_batas:
                 terpakai = repository.count_sent_today(chat_id)
                 sisa_jatah = max(0, limit - terpakai)
@@ -421,31 +410,25 @@ def kirim_notifikasi(
             else:
                 sisa_jatah = limit
 
-            # Batasi juga oleh sisa kuota total eksekusi ini. Bila kuota
-            # memotong jatah, catat sekarang: pelanggan ini kehilangan
-            # sebagian hasilnya.
             sisa_kuota = batas_total - terkirim
             if sisa_jatah > sisa_kuota:
                 sisa_jatah = sisa_kuota
                 dipotong = True
 
-            # Awal jendela: kiriman terakhir ke chat ini. Pelanggan baru
-            # memakai seluruh jendela.
-            awal = repository.terakhir_kirim(chat_id)
-            kandidat = _sejak(lowongan, awal) if awal else lowongan
-
+            # Tanpa `sent_ids`: jendela selalu penuh, jadi lowongan yang sudah
+            # pernah terkirim tetap muncul lagi. `lowongan` berasal dari satu
+            # query, sehingga satu lowongan tidak mungkin terkirim dua kali
+            # dalam eksekusi yang sama.
             cocok = matching.saring(
-                kandidat,
+                lowongan,
                 langganan.get("preferences"),
                 skills=skill_terkonfirmasi(chat_id),
-                sent_ids=sudah,
             )
             pilihan = cocok[:sisa_jatah]
 
             if not pilihan:
                 continue
 
-            # Pembuka lebih dulu, supaya daftar di bawahnya punya konteks.
             klien.send_message(
                 chat_id,
                 messages.header_notifikasi(len(pilihan), sejak_jam=jam),
@@ -477,48 +460,6 @@ def kirim_notifikasi(
         ringkasan["subscribers"], ringkasan["sent"], ringkasan["failed"],
     )
     return ringkasan
-
-
-def _sejak(lowongan: list[dict], awal: str) -> list[dict]:
-    """Lowongan yang **terbit** setelah ``awal`` (string ISO).
-
-    Memakai ``posted_at``, bukan ``scraped_at``: yang dimaksud "baru" adalah
-    kapan lowongan itu terbit di sumbernya, bukan kapan KarirLens mengambilnya.
-    Pipeline ``--replace`` menyegarkan ``scraped_at`` untuk seluruh daftar,
-    termasuk lowongan berumur berbulan-bulan.
-
-    Perbandingan memakai ``datetime``, bukan teks ISO: bentuknya bisa berbeda
-    (``+00:00`` vs ``Z``) dan perbandingan teks akan salah pada kasus itu.
-    """
-    from datetime import datetime, timezone
-
-    try:
-        batas = datetime.fromisoformat(str(awal).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return lowongan
-
-    if batas.tzinfo is None:
-        batas = batas.replace(tzinfo=timezone.utc)
-
-    hasil = []
-    for job in lowongan:
-        teks = job.get("posted_at")
-        if not teks:
-            # Tanpa tanggal terbit, tidak ada dasar menyaring; ikutkan dan
-            # biarkan `sent_ids` yang mencegah duplikat.
-            hasil.append(job)
-            continue
-        try:
-            waktu = datetime.fromisoformat(str(teks).replace("Z", "+00:00"))
-        except ValueError:
-            hasil.append(job)
-            continue
-        if waktu.tzinfo is None:
-            waktu = waktu.replace(tzinfo=timezone.utc)
-        if waktu > batas:
-            hasil.append(job)
-
-    return hasil
 
 
 def _mimetype(nama: str) -> str:

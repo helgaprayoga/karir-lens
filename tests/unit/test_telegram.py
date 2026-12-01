@@ -546,56 +546,32 @@ def test_header_dikirim_sebelum_daftar_lowongan(monkeypatch) -> None:
     assert "24 jam terakhir" in pertama
 
 
-def test_jendela_sejak_kiriman_terakhir(monkeypatch) -> None:
-    """Lowongan yang terbit sebelum kiriman terakhir tidak dikirim lagi.
+def test_setiap_eksekusi_memakai_jendela_penuh(monkeypatch) -> None:
+    """Eksekusi kedua tetap menampilkan jendela penuh, bukan sisa sejak kiriman.
 
-    Inilah yang membuat jadwal yang diubah-ubah tetap bersambung: bukan
-    "hari kalender", tetapi "sejak saya terakhir menerima".
+    Jendela "sejak kiriman terakhir" membuat eksekusi kedua hampir selalu
+    kosong (63 lowongan sehari menyusut jadi 3), padahal header pesan
+    menyatakan "masuk dalam 24 jam terakhir" — pernyataan yang jadi bohong.
+
+    Pengguna juga mengira botnya rusak. Jadi setiap eksekusi memakai jendela
+    penuh, dengan konsekuensi lowongan yang sama bisa muncul lagi di hari yang
+    sama bila jadwalnya lebih dari sekali sehari.
     """
     from app.telegram import service as tg_service
 
-    lama = {**_job(1), "posted_at": "2026-11-30T00:00:00+00:00"}
-    baru = {**_job(2), "posted_at": "2026-12-01T06:00:00+00:00"}
+    # Sudah pernah menerima 3, dan baru saja.
+    repo = FakeRepo(sent_ids={0, 1, 2}, sent_today=3, terakhir="2026-12-01T16:30:00+00:00")
+    monkeypatch.setattr(tg_service, "repository", repo)
+    monkeypatch.setattr(
+        "app.jobs.service.lowongan_terbaru",
+        lambda jam=24, limit=500: [_job(i) for i in range(8)],
+    )
 
-    hasil = tg_service._sejak([lama, baru], "2026-12-01T05:00:00+00:00")
-    assert [j["id"] for j in hasil] == [2]
+    klien = FakeClient()
+    ringkasan = tg_service.kirim_notifikasi(klien, limit=10, abaikan_batas=True)
 
-
-def test_jendela_memakai_posted_bukan_scraped() -> None:
-    """``scraped_at`` yang baru tidak boleh membuat lowongan lama terlihat baru.
-
-    Pipeline berjalan dengan ``--replace`` dan mengambil ulang seluruh daftar,
-    jadi ``scraped_at`` semua baris di-refresh setiap hari. Memakainya sebagai
-    dasar jendela membuat lowongan berumur sebulan ikut terkirim.
-
-    Terukur 1 Des 2026: 269 baris ber-``scraped_at`` kurang dari 6 jam, tetapi
-    hanya 63 yang benar-benar terbit hari itu.
-    """
-    from app.telegram import service as tg_service
-
-    # Diambil baru saja, tetapi terbit sebulan lalu.
-    lama = {
-        **_job(1),
-        "scraped_at": "2026-12-01T16:00:00+00:00",
-        "posted_at": "2026-11-01T00:00:00+00:00",
-    }
-    baru = {
-        **_job(2),
-        "scraped_at": "2026-12-01T16:00:00+00:00",
-        "posted_at": "2026-12-01T06:00:00+00:00",
-    }
-
-    hasil = tg_service._sejak([lama, baru], "2026-12-01T05:00:00+00:00")
-    assert [j["id"] for j in hasil] == [2], "lowongan sebulan lalu ikut terkirim"
-
-
-def test_jendela_menangani_bentuk_tanggal_berbeda(monkeypatch) -> None:
-    """``Z`` dan ``+00:00`` harus dibandingkan sebagai waktu, bukan teks."""
-    from app.telegram import service as tg_service
-
-    job = {**_job(1), "posted_at": "2026-12-01T06:00:00Z"}
-    hasil = tg_service._sejak([job], "2026-12-01T05:00:00+00:00")
-    assert [j["id"] for j in hasil] == [1]
+    # Semua 8 dikirim, termasuk yang sudah pernah terkirim.
+    assert ringkasan["sent"] == 8
 
 
 def test_batas_total_per_eksekusi(monkeypatch) -> None:
@@ -632,17 +608,36 @@ def test_batas_total_per_eksekusi(monkeypatch) -> None:
     assert len(repo.active_subscribers()) == 5, "tidak semua pelanggan terlayani"
 
 
-def test_anti_duplikat_tidak_mengirim_job_yang_sama(monkeypatch) -> None:
-    """``telegram_sent`` mencegah lowongan yang sama dikirim dua kali."""
+def test_tidak_ada_duplikat_dalam_satu_eksekusi(monkeypatch) -> None:
+    """Satu lowongan tidak dikirim dua kali ke chat yang sama.
+
+    Riwayat antar-eksekusi sengaja **tidak** dipakai (jendela selalu penuh),
+    tetapi dalam satu eksekusi duplikat tetap tidak boleh terjadi. Kandidat
+    berasal dari satu query, jadi `job["id"]` unik — tes ini menjaga asumsi itu.
+    """
+    repo = FakeRepo()
+    service = _pasang(monkeypatch, repo, 4)
+
+    klien = FakeClient()
+    service.kirim_notifikasi(klien, limit=10)
+
+    terkirim = [job_id for _, job_ids in repo.marked for job_id in job_ids]
+    assert len(terkirim) == len(set(terkirim)), f"ada duplikat: {terkirim}"
+
+
+def test_lowongan_lama_tetap_muncul_pada_eksekusi_berikutnya(monkeypatch) -> None:
+    """Riwayat kirim tidak menyembunyikan lowongan pada eksekusi berikutnya.
+
+    Ini konsekuensi yang disengaja: jadwal sekali sehari tidak terasa, dan
+    pengujian manual tidak pernah kosong hanya karena sudah pernah menerima.
+    """
     repo = FakeRepo(sent_ids={0, 1})
     service = _pasang(monkeypatch, repo, 4)
 
     klien = FakeClient()
-    ringkasan = service.kirim_notifikasi(klien, limit=10)
+    ringkasan = service.kirim_notifikasi(klien, limit=10, abaikan_batas=True)
 
-    assert ringkasan["sent"] == 2
-    terkirim = {job_id for _, job_ids in repo.marked for job_id in job_ids}
-    assert terkirim == {2, 3}
+    assert ringkasan["sent"] == 4, "semua ikut terkirim, termasuk yang sudah pernah"
 
 
 # --- Menu perintah --------------------------------------------------------

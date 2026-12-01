@@ -204,34 +204,37 @@ yang sama terkirim dua kali, jadi cadangan ini aman.
 # Kirim notifikasi sungguhan ke semua pelanggan aktif
 python -m telegram_bot notify --jam 24
 
-# Abaikan batas 10/24 jam — dipakai saat menguji berkali-kali
-python -m telegram_bot notify --jam 24 --abaikan-batas
-
-# Kirim pesan penjelasan bila tidak ada hasil (bukan diam)
-python -m telegram_bot notify --jam 24 --manual --chat-id 123456789
+# Untuk menguji berulang kali — abaikan batas 10 per 24 jam
+python -m telegram_bot notify --jam 24 --abaikan-batas --manual --chat-id <id>
 ```
 
-### Jendela waktu: sejak kiriman terakhir, bukan hari kalender
+| Opsi | Tanpa opsi ini |
+|---|---|
+| `--abaikan-batas` | Batas 10 per 24 jam memblokir eksekusi kedua |
+| `--manual --chat-id` | Diam bila kosong, sehingga terlihat seperti bot rusak |
 
-Ini yang membuat jadwal bisa diubah-ubah tanpa kehilangan lowongan.
+### Setiap eksekusi memakai jendela penuh
 
-```
-Pelanggan menerima notifikasi terakhir: 30 Nov 07:00
-Notifikasi berikutnya dijadwalkan:      01 Des 21:00
+Notifikasi **selalu** menampilkan lowongan dari `--jam` jam terakhir, disaring
+preferensi dan skill. Tidak ada jendela "sejak kiriman terakhir".
 
-Yang dikirim: lowongan TERBIT antara 30 Nov 07:00 dan 01 Des 21:00
-```
+Itu keputusan yang disengaja. Sebelumnya jendelanya menyempit ke sejak kiriman
+terakhir, dan akibatnya:
 
-Bukan "lowongan hari ini" (yang hanya 00:00–21:00), dan bukan "24 jam
-terakhir" yang tetap akan menggeser rentangnya. Rentangnya selalu bersambung.
+- **Header berbohong.** Pesan menulis "masuk dalam 24 jam terakhir" padahal
+  isinya hanya lowongan sejak beberapa jam lalu.
+- **Eksekusi kedua hampir selalu kosong.** Terukur: 63 lowongan dalam 24 jam
+  menyusut jadi 3 setelah jendela, lalu 0 setelah disaring preferensi.
+- **Terlihat seperti bot rusak**, padahal ada 60+ lowongan sehari.
 
-Bila pelanggan belum pernah menerima apa pun, seluruh jendela `--jam` dipakai.
-`sent_ids` tetap menjadi pengaman terakhir terhadap kiriman ganda.
+Konsekuensi yang diterima: bila jadwalnya lebih dari sekali sehari, lowongan
+yang sama bisa muncul lagi pada eksekusi berikutnya. Untuk jadwal sekali sehari
+itu tidak terasa.
 
 ### Dasarnya `posted_at`, bukan `scraped_at`
 
-Ini penting dan pernah salah. `scraped_at` adalah **kapan KarirLens mengambil**
-baris itu; `posted_at` adalah **kapan lowongan terbit** di sumbernya.
+`scraped_at` adalah **kapan KarirLens mengambil** baris itu; `posted_at` adalah
+**kapan lowongan terbit** di sumbernya.
 
 Pipeline berjalan dengan `--replace` dan mengambil ulang seluruh daftar, jadi
 `scraped_at` semua baris di-refresh setiap hari. Memakai `scraped_at` membuat
@@ -244,8 +247,8 @@ Terukur 1 Des 2026:
 | `scraped_at` < 6 jam | **269** |
 | `posted_at` < 24 jam | **63** |
 
-Dari 269 baris itu, 138 berumur lebih dari 30 hari. Angka **63** sama dengan
-yang tampil di katalog web, karena keduanya memakai `posted_at`.
+Angka **63** sama dengan yang tampil di katalog web, karena keduanya memakai
+`posted_at`.
 
 ### Batas total per eksekusi
 
