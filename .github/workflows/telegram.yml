@@ -1,0 +1,67 @@
+name: Notifikasi Telegram
+
+# Notifikasi lowongan harian untuk pelanggan bot.
+#
+# **Kenapa GitHub Actions, bukan cron di Render.** Render Free tidur setelah 15
+# menit tanpa trafik. Proses terjadwal di dalam container mati bersamanya, dan
+# cold start ±60 detik melewati batas waktu request. Runner Actions hidup di
+# mesin terpisah, jadi Render tidak perlu bangun sama sekali.
+#
+# **Kenapa dipicu cron-job.org.** Cron bawaan GitHub (`schedule:`) tidak tepat
+# waktu: jadwal 22:30 bisa berjalan jauh lebih lambat saat antrean padat.
+# `repository_dispatch` dipicu dari luar dan tidak melewati antrean itu,
+# sehingga jam 22:30 tetap 22:30.
+#
+# `schedule:` tetap dipertahankan sebagai jaring pengaman kalau dispatch gagal;
+# endpoint notifikasi idempoten (`telegram_sent`), jadi kiriman ganda tidak
+# terjadi.
+
+on:
+  repository_dispatch:
+    types: [telegram-notify]
+  schedule:
+    # 15:30 UTC = 22:30 WIB. Cron GitHub SELALU UTC, dan WIB = UTC+7.
+    # Menit :30 sengaja, bukan :00 — menit nol adalah antrean terpadat.
+    - cron: "45 15 * * *"
+  workflow_dispatch: {}
+
+# Satu eksekusi pada satu waktu. Dua run yang tumpang tindih akan mengirim
+# lowongan yang sama dua kali sebelum `telegram_sent` sempat terisi.
+concurrency:
+  group: telegram-notify
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+          cache: pip
+
+      - name: Pasang dependensi
+        run: pip install -r requirements.txt
+
+      - name: Kirim notifikasi
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_DAILY_LIMIT: ${{ vars.TELEGRAM_DAILY_LIMIT || '10' }}
+        # `--days 2` memberi kelonggaran bila scraping hari ini telat: lowongan
+        # yang masuk kemarin tetap terkirim hari ini, dan penanda
+        # `telegram_sent` mencegah yang sama terkirim dua kali.
+        run: python -m telegram_bot notify --days 2
+
+      - name: Ringkas hasil
+        if: always()
+        run: |
+          echo "### Notifikasi Telegram" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Jumlah pelanggan dan pesan tercatat di log langkah sebelumnya." >> "$GITHUB_STEP_SUMMARY"
+          echo "Penanda anti-duplikat ada di tabel \`telegram_sent\`." >> "$GITHUB_STEP_SUMMARY"

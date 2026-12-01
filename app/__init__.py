@@ -60,6 +60,17 @@ def _register_blueprints(app: Flask) -> None:
     ):
         app.register_blueprint(blueprint)
 
+    # Bot Telegram hanya didaftarkan bila tokennya ada. Tanpa token, webhook
+    # tidak akan pernah dipanggil Telegram, dan mendaftarkannya hanya membuat
+    # URL yang menjawab galat membingungkan.
+    if app.config.get("TELEGRAM_BOT_TOKEN"):
+        from .telegram import bp as telegram_bp, register_routes
+
+        # Route dimuat lebih dulu: ia menempelkan endpoint ke blueprint, dan
+        # blueprint harus sudah lengkap saat didaftarkan.
+        register_routes()
+        app.register_blueprint(telegram_bp)
+
     # Blueprint preview hanya ada ketika PREVIEW_UI=true (R-F01-09). Bila flag
     # mati, endpoint-nya tidak terdaftar sama sekali sehingga /styleguide 404
     # secara alami, bukan lewat pemeriksaan di dalam route.

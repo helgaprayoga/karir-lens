@@ -31,6 +31,7 @@ Seluruh task selesai: **Track A** (PRD-F01..F06, antarmuka) dan **Track B**
 | [PRD per Task](docs/tasks/README.md) | Pemecahan pekerjaan menjadi dua track: frontend lalu backend |
 | [Arsitektur Kode](docs/ARCHITECTURE.md) | Struktur, lapisan, arah dependensi, penempatan kode |
 | [REST API](docs/API.md) | Endpoint, parameter, pagination, format error |
+| [Bot Telegram](docs/TELEGRAM.md) | Perintah bot, webhook, dan penjadwalan notifikasi |
 | [Catatan Implementasi](docs/IMPLEMENTASI.md) | Keputusan, batasan, dan hasil uji akhir |
 | [Design System](docs/design-system.md) | Token visual, komponen, state, aksesibilitas |
 | [Panduan Setup Supabase](docs/SUPABASE-SETUP.md) | Membuat project, menjalankan migrasi, memverifikasi skema |

@@ -65,6 +65,7 @@ def _env_bool(name: str, default: bool) -> bool:
 DEFAULT_USER_AGENT = "KarirLensBot/1.0 (agregator lowongan; hubungi pemilik aplikasi)"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
 DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+DEFAULT_TELEGRAM_DAILY_LIMIT = 10
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,12 @@ class Settings:
     max_upload_bytes: int
     session_cookie_secure: bool
     preview_ui: bool
+    # Bot Telegram. `telegram_bot_token` kosong berarti fitur bot dimatikan:
+    # endpoint webhook tidak didaftarkan dan worker notifikasi berhenti dengan
+    # pesan jelas, bukan gagal dengan galat jaringan yang membingungkan.
+    telegram_bot_token: str | None = None
+    telegram_webhook_secret: str | None = None
+    telegram_daily_limit: int = DEFAULT_TELEGRAM_DAILY_LIMIT
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -101,6 +108,9 @@ class Settings:
             max_upload_bytes=_env_int("MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES),
             session_cookie_secure=_env_bool("SESSION_COOKIE_SECURE", False),
             preview_ui=_env_bool("PREVIEW_UI", False),
+            telegram_bot_token=_env_str("TELEGRAM_BOT_TOKEN"),
+            telegram_webhook_secret=_env_str("TELEGRAM_WEBHOOK_SECRET"),
+            telegram_daily_limit=_env_int("TELEGRAM_DAILY_LIMIT", DEFAULT_TELEGRAM_DAILY_LIMIT),
         )
 
     def problems(self, require_credentials: bool = True) -> list[str]:

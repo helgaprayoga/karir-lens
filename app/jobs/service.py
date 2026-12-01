@@ -353,6 +353,15 @@ def get_job(job_id: int, user_id: int | None = None) -> dict:
     return {"job": job, "similar": similar}
 
 
+def lowongan_terbaru(days: int = 1, limit: int = 500) -> list[dict]:
+    """Lowongan yang masuk dalam ``days`` hari terakhir (dipakai bot Telegram).
+
+    ``is_saved`` selalu ``False``: bot tidak punya sesi pengguna, dan nilai itu
+    tidak dipakai di pesan notifikasi.
+    """
+    return repository.recent_since(days=days, limit=limit)
+
+
 def get_home(user_id: int | None = None) -> dict:
     """Beranda: satu paket data untuk seluruh permukaan depan.
 

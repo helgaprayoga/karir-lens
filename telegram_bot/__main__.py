@@ -1,0 +1,149 @@
+"""Entrypoint bot Telegram: pengiriman notifikasi dan pendaftaran webhook.
+
+Pemakaian::
+
+    python -m telegram_bot notify        # kirim notifikasi harian
+    python -m telegram_bot webhook set   # daftarkan URL webhook ke Telegram
+    python -m telegram_bot webhook info  # lihat status webhook
+    python -m telegram_bot webhook unset # lepas webhook
+
+Dijalankan dari GitHub Actions (lihat ``.github/workflows/telegram.yml``), bukan
+dari dalam container Render: Render Free tidur, dan pekerjaan notifikasi yang
+mengirim ke banyak pelanggan bisa melewati batas waktu request.
+
+Modul ini bebas Flask, seperti ``scraper/``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+from core import config as core_config
+
+# Wajib sebelum Settings.from_env(): pipeline berjalan di luar Flask.
+core_config.load_env()
+
+
+def _siapkan() -> None:
+    """Logging, koneksi database, dan validasi konfigurasi."""
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+            stream=sys.stdout,
+        )
+
+    from app.config import CONFIG_MAP  # noqa: F401  - memuat .env lewat modul
+
+    settings = core_config.Settings.from_env()
+    if not settings.telegram_bot_token:
+        raise SystemExit(
+            "TELEGRAM_BOT_TOKEN belum diisi. Isi di environment atau .env."
+        )
+    if not settings.supabase_url or not settings.supabase_key:
+        raise SystemExit("SUPABASE_URL dan SUPABASE_KEY wajib diisi.")
+
+    from core import db as core_db
+
+    core_db.configure(settings.supabase_url, settings.supabase_key)
+
+
+def cmd_notify(args) -> int:
+    """Kirim lowongan baru ke seluruh pelanggan aktif."""
+    _siapkan()
+
+    from core.config import Settings
+    from core.external.telegram import Telegram, TelegramError
+    from app.telegram import service
+
+    settings = Settings.from_env()
+    klien = Telegram(settings.telegram_bot_token)
+
+    try:
+        ringkasan = service.kirim_notifikasi(
+            klien,
+            limit=settings.telegram_daily_limit,
+            hari=args.days,
+        )
+    except TelegramError as galat:
+        print(f"GAGAL: {galat}", file=sys.stderr)
+        return 1
+
+    print(
+        "Notifikasi selesai: "
+        f"{ringkasan['subscribers']} pelanggan, "
+        f"{ringkasan['sent']} pesan terkirim, "
+        f"{ringkasan['failed']} gagal, "
+        f"{ringkasan['jobs']} lowongan diperiksa."
+    )
+    return 0 if ringkasan["failed"] == 0 else 1
+
+
+def cmd_webhook(args) -> int:
+    """Kelola webhook Telegram."""
+    _siapkan()
+
+    from core.config import Settings
+    from core.external.telegram import Telegram, TelegramError
+
+    settings = Settings.from_env()
+    klien = Telegram(settings.telegram_bot_token)
+
+    try:
+        if args.action == "set":
+            if not args.url:
+                raise SystemExit("--url wajib untuk 'webhook set'.")
+            hasil = klien.set_webhook(args.url, settings.telegram_webhook_secret)
+            print(f"Webhook dipasang: {args.url}")
+            print(f"  {hasil}")
+        elif args.action == "unset":
+            print(f"Webhook dilepas: {klien.delete_webhook()}")
+        else:
+            info = klien._panggil("getWebhookInfo", {})
+            print(f"URL          : {info.get('url') or '(belum dipasang)'}")
+            print(f"Pending      : {info.get('pending_update_count', 0)}")
+            if info.get("last_error_message"):
+                print(f"Galat terakhir: {info.get('last_error_message')}")
+    except TelegramError as galat:
+        print(f"GAGAL: {galat}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m telegram_bot",
+        description="Bot Telegram KarirLens: notifikasi dan pendaftaran webhook.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    notify = sub.add_parser("notify", help="Kirim notifikasi ke pelanggan aktif.")
+    notify.add_argument(
+        "--days",
+        type=int,
+        default=1,
+        help="Jendela lowongan baru dalam hari (bawaan 1: hanya yang masuk kemarin).",
+    )
+    notify.set_defaults(func=cmd_notify)
+
+    webhook = sub.add_parser("webhook", help="Kelola webhook Telegram.")
+    webhook.add_argument("action", choices=["set", "info", "unset"])
+    webhook.add_argument(
+        "--url",
+        default=None,
+        help="URL publik webhook, mis. https://karirlens.onrender.com/telegram/webhook",
+    )
+    webhook.set_defaults(func=cmd_webhook)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

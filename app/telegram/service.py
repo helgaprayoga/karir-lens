@@ -1,0 +1,343 @@
+"""Aturan bisnis bot Telegram.
+
+Lapisan ini tidak mengenal Flask dan tidak memanggil Telegram langsung: ia
+menerima klien sebagai argumen, sehingga dapat diuji dengan klien tiruan.
+
+Pembagian tugas:
+
+- ``preferences``  — parsing teks perintah (murni)
+- ``matching``     — penyaringan lowongan (murni)
+- ``messages``     — penyusunan teks (murni)
+- ``service``      — di sini: orkestrasi, penyimpanan, dan pemanggilan modul lain
+
+Data milik modul lain diambil lewat **service** modul tersebut, bukan
+repository-nya (ARCHITECTURE §4 aturan 2).
+"""
+
+from __future__ import annotations
+
+import logging
+
+from core.errors import ValidationError
+
+from . import matching, messages, preferences, repository
+
+logger = logging.getLogger(__name__)
+
+
+# --- pendaftaran ----------------------------------------------------------
+
+
+def daftar(chat_id: int, username: str | None, display_name: str | None, *,
+           limit: int) -> str:
+    """``/start``: daftarkan pelanggan dan kembalikan teks sambutan."""
+    lama = repository.find_subscriber(chat_id)
+    repository.upsert_subscriber(chat_id, username, display_name)
+
+    # Pelanggan lama yang pernah /stop diaktifkan kembali di sini — /start
+    # adalah satu-satunya cara mengaktifkan kembali.
+    if lama is not None and not lama.get("is_active", True):
+        repository.set_active(chat_id, True)
+
+    return messages.WELCOME.format(limit=limit)
+
+
+def berhenti(chat_id: int) -> str:
+    """``/stop``: hentikan notifikasi tanpa menghapus preferensi."""
+    if repository.find_subscriber(chat_id) is None:
+        return "Anda belum terdaftar. Kirim /start untuk mulai."
+    repository.set_active(chat_id, False)
+    return messages.STOP
+
+
+# --- preferensi -----------------------------------------------------------
+
+
+def lihat_preferensi(chat_id: int) -> str:
+    simpan = repository.find_preferences(chat_id)
+    return "<b>Kriteria Anda</b>\n\n" + preferences.describe(simpan)
+
+
+def ubah_preferensi(chat_id: int, teks: str) -> str:
+    """Terapkan satu perintah ``/preferensi`` dan balas hasilnya.
+
+    Masukan yang salah dibalas dengan penjelasan, bukan pengecualian: bot tidak
+    boleh diam ketika pengguna salah format.
+    """
+    hasil = preferences.parse_preference(teks)
+
+    if hasil.action == "show":
+        return lihat_preferensi(chat_id)
+
+    if hasil.action == "reset":
+        kosong = {
+            "keywords": [],
+            "locations": [],
+            "employment_types": [],
+            "sources": [],
+        }
+        repository.save_preferences(chat_id, **kosong)
+        return "<b>Preferensi dikosongkan.</b>\n\nKriteria kosong berarti tidak menyaring — Anda akan menerima semua lowongan."
+
+    if not hasil.ok:
+        return "<b>Belum bisa disimpan.</b>\n\n" + "\n".join(f"• {pesan}" for pesan in hasil.errors)
+
+    sekarang = repository.find_preferences(chat_id) or {}
+    nilai = preferences.merge_values(sekarang.get(hasil.field), hasil.values, hasil.action)
+    repository.save_preferences(chat_id, **{hasil.field: nilai})
+
+    judul = {
+        "keywords": "Kata kunci",
+        "locations": "Lokasi",
+        "employment_types": "Tipe kerja",
+        "sources": "Sumber",
+    }[hasil.field]
+
+    if hasil.action == "clear":
+        kabar = f"Dihapus dari {judul.lower()}: <b>{', '.join(hasil.values)}</b>"
+    else:
+        kabar = f"{judul} diperbarui: <b>{', '.join(hasil.values)}</b>"
+
+    catatan = ""
+    if hasil.errors:
+        catatan = "\n\n" + "\n".join(f"• {pesan}" for pesan in hasil.errors)
+
+    return kabar + catatan + "\n\n<b>Kriteria sekarang</b>\n" + preferences.describe(
+        repository.find_preferences(chat_id)
+    )
+
+
+# --- skill ----------------------------------------------------------------
+
+
+def skill_terkonfirmasi(chat_id: int) -> list[str]:
+    """Skill milik pelanggan: dari akun web bila tertaut, atau dari bot."""
+    langganan = repository.find_subscriber(chat_id) or {}
+    user_id = langganan.get("user_id")
+    if not user_id:
+        return []
+
+    from app.profile import service as profile_service
+
+    return [row["skill"] for row in profile_service.list_confirmed_skills(user_id) if row.get("skill")]
+
+
+def lihat_skill(chat_id: int) -> str:
+    langganan = repository.find_subscriber(chat_id) or {}
+    if not langganan.get("user_id"):
+        return (
+            "Belum ada skill tersimpan.\n\n"
+            "Kirim /cv lalu unggah berkas CV Anda, atau tautkan akun web dengan "
+            "<code>/tautkan email password</code>."
+        )
+
+    skill = skill_terkonfirmasi(chat_id)
+    if not skill:
+        return "Belum ada skill terkonfirmasi. Kirim /cv untuk mengunggah CV."
+
+    baris = "\n".join(f"• {nama}" for nama in skill)
+    return (
+        f"<b>Skill terkonfirmasi</b> ({len(skill)})\n\n{baris}\n\n"
+        "Hapus satu dengan <code>/skill hapus nama_skill</code>."
+    )
+
+
+def hapus_skill(chat_id: int, nama: str) -> str:
+    langganan = repository.find_subscriber(chat_id) or {}
+    user_id = langganan.get("user_id")
+    if not user_id:
+        return "Belum ada skill tersimpan."
+
+    from app.profile import service as profile_service
+
+    target = str(nama or "").strip().lower()
+    for row in profile_service.list_confirmed_skills(user_id):
+        if str(row.get("skill") or "").lower() == target:
+            profile_service.remove_skill(user_id, row["id"])
+            return f"<b>{target}</b> dihapus dari skill Anda."
+
+    return f"<b>{target}</b> tidak ada di daftar skill Anda."
+
+
+# --- CV -------------------------------------------------------------------
+
+
+def proses_cv(chat_id: int, nama_berkas: str, isi: bytes) -> str:
+    """Baca skill dari berkas CV, simpan kandidat, kembalikan ringkasannya.
+
+    Ekstraksi memakai jalur yang sama dengan web (``app/cv/service``), sehingga
+    aturan privasi dan kamus skill berlaku identik: berkas sementara dihapus,
+    teks tidak dicatat ke log.
+    """
+    from app.cv import service as cv_service
+
+    class _Berkas:
+        """Pembungkus kecil agar FileStorage-nya Flask bisa dipakai ulang.
+
+        ``cv_service.validate_upload`` membaca `filename` dan `mimetype`, lalu
+        `save()` menulis ke path tujuan. Itu tiga hal yang dibutuhkan.
+        """
+
+        def __init__(self, filename: str, content: bytes) -> None:
+            self.filename = filename
+            self.content = content
+            self.mimetype = _mimetype(filename)
+
+        def save(self, path: str) -> None:
+            with open(path, "wb") as berkas:
+                berkas.write(self.content)
+
+    try:
+        hasil = cv_service.extract_and_suggest(_Berkas(nama_berkas, isi))
+    except ValidationError as galat:
+        return f"<b>CV tidak dapat dibaca.</b>\n\n{galat.message}"
+
+    kandidat = hasil.get("skills") or []
+    repository.replace_candidates(chat_id, kandidat)
+
+    if not kandidat:
+        return messages.NO_CANDIDATES
+
+    baris = "\n".join(f"• {nama}" for nama in kandidat)
+    return (
+        f"<b>{len(kandidat)} skill terbaca dari CV Anda</b>\n\n{baris}\n\n"
+        "Balas <code>/konfirmasi semua</code> untuk menyimpan semuanya, atau "
+        "<code>/konfirmasi python, sql</code> untuk memilih sebagian."
+    )
+
+
+def konfirmasi_skill(chat_id: int, pilihan: str) -> str:
+    """Simpan skill yang dipilih dari kandidat CV."""
+    langganan = repository.find_subscriber(chat_id) or {}
+    user_id = langganan.get("user_id")
+    if not user_id:
+        return (
+            "Langkah terakhir butuh akun web.\n\n"
+            "Daftar di situs lalu tautkan: <code>/tautkan email password</code>.\n"
+            "Skill hanya disimpan atas nama akun, supaya rekomendasinya ikut akun Anda."
+        )
+
+    kandidat = repository.find_candidates(chat_id)
+    if not kandidat:
+        return "Tidak ada kandidat skill. Kirim /cv lalu unggah CV Anda."
+
+    teks = str(pilihan or "").strip().lower()
+    if teks in {"semua", "all"}:
+        dipilih = kandidat
+    else:
+        diminta = {bagian.strip() for bagian in teks.replace(";", ",").split(",") if bagian.strip()}
+        dipilih = [nama for nama in kandidat if nama in diminta]
+        if not dipilih:
+            return (
+                "Tidak ada nama yang cocok dengan kandidat.\n\n"
+                "Kandidat: " + ", ".join(kandidat)
+            )
+
+    from app.profile import service as profile_service
+
+    profile_service.confirm_skills(user_id, dipilih, source="cv")
+    for nama in dipilih:
+        repository.remove_candidate(chat_id, nama)
+
+    return f"<b>{len(dipilih)} skill disimpan.</b>\n\n" + "\n".join(f"• {n}" for n in dipilih)
+
+
+def tautkan_akun(chat_id: int, email: str, password: str) -> str:
+    """Tautkan chat ini ke akun web, supaya skill CV dipakai untuk rekomendasi."""
+    from app.auth import service as auth_service
+
+    try:
+        pengguna = auth_service.authenticate(email, password)
+    except ValidationError as galat:
+        return f"<b>Gagal menautkan.</b>\n\n{galat.message}"
+
+    if pengguna is None:
+        return "<b>Gagal menautkan.</b>\n\nEmail atau password salah."
+
+    # `authenticate` mengembalikan objek User Flask-Login, bukan dict.
+    repository.link_user(chat_id, pengguna.id)
+    return (
+        f"Akun <b>{pengguna.email}</b> tertaut.\n\n"
+        "Skill dari CV Anda sekarang dipakai menyusun notifikasi."
+    )
+
+
+# --- notifikasi -----------------------------------------------------------
+
+
+def kirim_notifikasi(klien, *, limit: int, hari: int = 1) -> dict:
+    """Kirim lowongan baru ke seluruh pelanggan aktif.
+
+    Kembalian berupa ringkasan untuk dicetak ke log Actions: berapa pelanggan,
+    berapa pesan terkirim, berapa gagal.
+
+    **Kenapa ``hari`` dibatasi.** Tanpa jendela waktu, eksekusi pertama akan
+    menyapu seluruh katalog (900+ lowongan) dan mengirim pesan sebanyak itu.
+    Jendela 1 hari berarti hanya yang benar-benar baru.
+    """
+    from app.jobs import service as jobs_service
+
+    pelanggan = repository.active_subscribers()
+    if not pelanggan:
+        logger.info("Notifikasi: tidak ada pelanggan aktif.")
+        return {"subscribers": 0, "sent": 0, "failed": 0, "jobs": 0}
+
+    lowongan = jobs_service.lowongan_terbaru(days=hari)
+    logger.info("Notifikasi: %d lowongan dalam %d hari terakhir.", len(lowongan), hari)
+
+    terkirim = 0
+    gagal = 0
+
+    for langganan in pelanggan:
+        chat_id = langganan["chat_id"]
+        try:
+            sudah = repository.sent_job_ids(chat_id)
+            terkirim_hari_ini = repository.count_sent_today(chat_id)
+            sisa_jatah = max(0, limit - terkirim_hari_ini)
+            if sisa_jatah == 0:
+                # Batas harian sudah terpakai (mis. dispatch pagi lalu jadwal
+                # cadangan di hari yang sama). Berhenti tanpa mengirim apa pun.
+                continue
+
+            cocok = matching.saring(lowongan, langganan.get("preferences"), sent_ids=sudah)
+            pilihan = cocok[:sisa_jatah]
+
+            if not pilihan:
+                continue
+
+            for job in pilihan:
+                klien.send_message(chat_id, messages.format_job(job), parse_mode="HTML")
+                terkirim += 1
+
+            repository.mark_sent(chat_id, [job["id"] for job in pilihan])
+        except Exception as galat:  # noqa: BLE001 - satu penerima gagal tidak boleh menghentikan sisanya
+            gagal += 1
+            logger.warning(
+                "Notifikasi ke chat %s gagal (%s).", chat_id, type(galat).__name__
+            )
+
+    ringkasan = {
+        "subscribers": len(pelanggan),
+        "sent": terkirim,
+        "failed": gagal,
+        "jobs": len(lowongan),
+    }
+    logger.info(
+        "Notifikasi selesai: %d pelanggan, %d pesan terkirim, %d gagal.",
+        ringkasan["subscribers"], ringkasan["sent"], ringkasan["failed"],
+    )
+    return ringkasan
+
+
+def _mimetype(nama: str) -> str:
+    """Tebak MIME dari ekstensi; None bila tidak dikenal.
+
+    ``validate_upload`` menerima MIME kosong selama ekstensinya sah, jadi
+    nilai kosong aman untuk nama berkas tanpa ekstensi yang dikenal.
+    """
+    nama = str(nama or "").lower()
+    if nama.endswith(".pdf"):
+        return "application/pdf"
+    if nama.endswith(".docx"):
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    return ""

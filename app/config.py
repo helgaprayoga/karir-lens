@@ -30,6 +30,11 @@ class BaseConfig:
     # (PRD-F01 R-F01-08, R-F01-09; PRD-10 R-10-17).
     PREVIEW_UI = SETTINGS.preview_ui
 
+    # Bot Telegram. Kosong berarti blueprint-nya tidak didaftarkan sama sekali.
+    TELEGRAM_BOT_TOKEN = SETTINGS.telegram_bot_token
+    TELEGRAM_WEBHOOK_SECRET = SETTINGS.telegram_webhook_secret
+    TELEGRAM_DAILY_LIMIT = SETTINGS.telegram_daily_limit
+
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
@@ -41,6 +46,12 @@ class TestingConfig(BaseConfig):
     SECRET_KEY = "testing-secret-key"
     WTF_CSRF_ENABLED = False
     PREVIEW_UI = False
+    # Bot Telegram dimatikan eksplisit. Tanpa ini, TestingConfig mewarisi nilai
+    # dari `.env` pengembang, sehingga blueprint `telegram` ikut terdaftar dan
+    # hasil test berbeda antara mesin yang punya token dan yang tidak — persis
+    # yang dicegah langkah "Pastikan tidak ada .env" di CI.
+    TELEGRAM_BOT_TOKEN = None
+    TELEGRAM_WEBHOOK_SECRET = None
     # Diperlukan agar url_for() dapat dipanggil di luar request context
     # (mis. saat macro pagination dirender langsung oleh test).
     SERVER_NAME = "localhost"

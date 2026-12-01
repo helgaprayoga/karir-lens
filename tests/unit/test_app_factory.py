@@ -44,6 +44,21 @@ def test_testing_config_skips_credentials() -> None:
     assert TestingConfig.SETTINGS.problems(require_credentials=False) == []
 
 
+def test_testing_config_tidak_mewarisi_token_bot() -> None:
+    """``TestingConfig`` tidak boleh mewarisi ``TELEGRAM_BOT_TOKEN`` dari ``.env``.
+
+    Tanpa pemutusan eksplisit, hasil test bergantung pada berkas lingkungan
+    mesin: di laptop yang punya token, blueprint ``telegram`` terdaftar dan
+    ``test_create_app_registers_all_blueprints`` gagal; di CI yang tanpa
+    ``.env`` ia lulus. Test tidak boleh berbeda karena berkas yang tidak
+    di-commit.
+    """
+    from app.config import TestingConfig
+
+    assert TestingConfig.TELEGRAM_BOT_TOKEN is None
+    assert TestingConfig.TELEGRAM_WEBHOOK_SECRET is None
+
+
 def test_development_requires_credentials(monkeypatch) -> None:
     """Environment pengembangan tanpa kredensial harus berhenti dengan pesan jelas."""
     from core import config as core_config

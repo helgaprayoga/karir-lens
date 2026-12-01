@@ -330,6 +330,30 @@ def newest(limit: int = 6) -> list[dict]:
     return [_shape(row, sumber) for row in (hasil.data or [])]
 
 
+def recent_since(days: int = 1, limit: int = 500) -> list[dict]:
+    """Lowongan yang masuk dalam ``days`` hari terakhir, terbaru lebih dulu.
+
+    Dipakai notifikasi Telegram. Dasar penyaringannya ``scraped_at``, bukan
+    ``posted_at``: yang perlu dikirim adalah yang **baru masuk ke KarirLens**,
+    dan sumber luar sering tidak mencantumkan tanggal tayang. Memakai
+    ``posted_at`` akan melewatkan setiap lowongan tanpa tanggal.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    batas = datetime.now(timezone.utc) - timedelta(days=days)
+    hasil = (
+        _client()
+        .table(TABLE)
+        .select("*")
+        .gte("scraped_at", batas.isoformat())
+        .order("scraped_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    sumber = _source_map()
+    return [_shape(row, sumber) for row in (hasil.data or [])]
+
+
 def totals() -> dict:
     """Angka ringkasan beranda, dihitung dari tabel yang benar-benar ada.
 
