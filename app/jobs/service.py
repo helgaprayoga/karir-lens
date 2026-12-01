@@ -353,13 +353,13 @@ def get_job(job_id: int, user_id: int | None = None) -> dict:
     return {"job": job, "similar": similar}
 
 
-def lowongan_terbaru(days: int = 1, limit: int = 500) -> list[dict]:
-    """Lowongan yang masuk dalam ``days`` hari terakhir (dipakai bot Telegram).
+def lowongan_terbaru(jam: int = 24, limit: int = 500) -> list[dict]:
+    """Lowongan yang masuk dalam ``jam`` jam terakhir (dipakai bot Telegram).
 
     ``is_saved`` selalu ``False``: bot tidak punya sesi pengguna, dan nilai itu
     tidak dipakai di pesan notifikasi.
     """
-    return repository.recent_since(days=days, limit=limit)
+    return repository.recent_since(jam=jam, limit=limit)
 
 
 def get_home(user_id: int | None = None) -> dict:

@@ -156,22 +156,49 @@ def sent_job_ids(chat_id: int) -> set[int]:
     return {row["job_id"] for row in baris if row.get("job_id") is not None}
 
 
-def count_sent_today(chat_id: int) -> int:
-    """Jumlah pesan yang sudah dikirim ke chat ini **hari ini** (UTC).
+def terakhir_kirim(chat_id: int) -> str | None:
+    """Waktu kirim terakhir ke chat ini, atau ``None`` bila belum pernah.
 
-    Batas harian di PDF adalah "maksimal sepuluh lowongan per hari", bukan per
-    eksekusi. Tanpa hitungan ini, dua eksekusi pada hari yang sama (dispatch
-    cron-job.org ditambah jadwal cadangan di workflow) mengirim dua kali batas.
+    Dipakai sebagai **awal jendela** notifikasi berikutnya: lowongan yang
+    masuk setelah waktu ini yang dikirim. Dengan begitu jadwal yang diubah-ubah
+    (07:00, 21:00, kapan saja) tetap mengirim rentang yang bersambung, bukan
+    hanya potongan hari kalender.
     """
-    awal = datetime.now(timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
+    baris = (
+        _client()
+        .table(SENT)
+        .select("sent_at")
+        .eq("chat_id", chat_id)
+        .order("sent_at", desc=True)
+        .limit(1)
+        .execute()
+        .data
+        or []
     )
+    return baris[0].get("sent_at") if baris else None
+
+
+def count_sent_today(chat_id: int) -> int:
+    """Jumlah pesan yang sudah dikirim ke chat ini **24 jam terakhir**.
+
+    Batas harian di PDF adalah "maksimal sepuluh lowongan per hari". Yang
+    dihitung adalah 24 jam bergerak, bukan hari kalender UTC: dengan kalender,
+    notifikasi pukul 07:00 dan 07:05 pada hari yang sama dianggap dua hari
+    berbeda bila melewati tengah malam UTC, sedangkan pengguna tetap merasa
+    menerima 20 pesan dalam sehari.
+
+    Konsekuensi yang disengaja: menguji berkali-kali dalam satu hari akan
+    menghabiskan jatah. Untuk pengujian, jalankan worker dengan ``--abaikan-batas``.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    batas = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     baris = (
         _client()
         .table(SENT)
         .select("job_id")
         .eq("chat_id", chat_id)
-        .gte("sent_at", awal.isoformat())
+        .gte("sent_at", batas)
         .execute()
         .data
         or []

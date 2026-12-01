@@ -104,8 +104,15 @@ python -m telegram_bot menu set    # daftarkan menu
 python -m telegram_bot menu info   # lihat yang terdaftar
 ```
 
-Isinya (`messages.BOT_COMMANDS`) hanya perintah tingkat atas. Varian
-`/preferensi kata kunci: …` tidak muat di menu dan dijelaskan lewat `/bantuan`.
+**Satu daftar untuk tiga tempat.** `messages.PERINTAH` adalah sumber tunggal
+untuk teks `/start`, teks `/bantuan`, dan menu Telegram. Sebelumnya ketiganya
+ditulis terpisah, dan `/cari` pernah ditambahkan ke dua tempat tetapi lupa di
+yang ketiga — pengguna melihat menu dan `/bantuan` yang menyebut `/cari`,
+tetapi `/start` tidak. Sekarang satu entri melayani ketiganya, dan ada tes yang
+memastikan setiap perintah muncul di `/start` dan `/bantuan`.
+
+Setiap entri punya dua kalimat: `singkat` untuk `/start` (satu baris, tanpa
+contoh) dan `detail` untuk `/bantuan` (lengkap, beserta `contoh` pakai).
 
 Telegram menolak **seluruh** panggilan bila satu entri tidak sah — nama harus
 huruf kecil/angka/garis bawah, deskripsi ≤256 karakter. Ada tes yang menjaga
@@ -194,10 +201,84 @@ yang sama terkirim dua kali, jadi cadangan ini aman.
 ## Pengujian manual
 
 ```powershell
-python -m telegram_bot notify --days 2   # kirim notifikasi sungguhan
+# Kirim notifikasi sungguhan ke semua pelanggan aktif
+python -m telegram_bot notify --jam 24
+
+# Abaikan batas 10/24 jam — dipakai saat menguji berkali-kali
+python -m telegram_bot notify --jam 24 --abaikan-batas
+
+# Kirim pesan penjelasan bila tidak ada hasil (bukan diam)
+python -m telegram_bot notify --jam 24 --manual --chat-id 123456789
 ```
 
-`--days 2` memberi kelonggaran bila scraping hari ini telat.
+### Jendela waktu: sejak kiriman terakhir, bukan hari kalender
+
+Ini yang membuat jadwal bisa diubah-ubah tanpa kehilangan lowongan.
+
+```
+Pelanggan menerima notifikasi terakhir: 30 Nov 07:00
+Notifikasi berikutnya dijadwalkan:      01 Des 21:00
+
+Yang dikirim: lowongan TERBIT antara 30 Nov 07:00 dan 01 Des 21:00
+```
+
+Bukan "lowongan hari ini" (yang hanya 00:00–21:00), dan bukan "24 jam
+terakhir" yang tetap akan menggeser rentangnya. Rentangnya selalu bersambung.
+
+Bila pelanggan belum pernah menerima apa pun, seluruh jendela `--jam` dipakai.
+`sent_ids` tetap menjadi pengaman terakhir terhadap kiriman ganda.
+
+### Dasarnya `posted_at`, bukan `scraped_at`
+
+Ini penting dan pernah salah. `scraped_at` adalah **kapan KarirLens mengambil**
+baris itu; `posted_at` adalah **kapan lowongan terbit** di sumbernya.
+
+Pipeline berjalan dengan `--replace` dan mengambil ulang seluruh daftar, jadi
+`scraped_at` semua baris di-refresh setiap hari. Memakai `scraped_at` membuat
+lowongan berumur sebulan ikut terkirim sebagai "baru".
+
+Terukur 1 Des 2026:
+
+| Dasar | Jumlah |
+|---|---|
+| `scraped_at` < 6 jam | **269** |
+| `posted_at` < 24 jam | **63** |
+
+Dari 269 baris itu, 138 berumur lebih dari 30 hari. Angka **63** sama dengan
+yang tampil di katalog web, karena keduanya memakai `posted_at`.
+
+### Batas total per eksekusi
+
+`limit` membatasi per pelanggan (10). `batas_total` (bawaan 150) membatasi
+**satu eksekusi** lintas pelanggan: tanpa itu, 100 pelanggan berarti 1000 pesan
+berturut-turut dan Telegram membalas 429 lalu memblokir bot untuk sementara.
+
+Yang belum terlayani mendapatkannya pada eksekusi berikutnya, karena `sent_ids`
+membuat pengiriman bersifat melanjutkan. Log mencatat
+`Batas total ... tercapai` saat itu terjadi.
+
+### Batas harian: 24 jam bergerak
+
+Batas `TELEGRAM_DAILY_LIMIT` dihitung atas **24 jam terakhir**, bukan hari
+kalender UTC. Dengan kalender, notifikasi 07:00 dan 07:05 yang melewati tengah
+malam UTC dianggap dua hari berbeda, padahal pengguna merasa menerima 20 pesan
+sehari.
+
+**Konsekuensi saat menguji:** sekali menerima 10 notifikasi, eksekusi
+berikutnya pada 24 jam yang sama **tidak mengirim apa pun** dan hanya mencatat
+di log. Ini bukan kerusakan. Pakai `--abaikan-batas` saat menguji.
+
+### Kenapa notifikasi bisa kosong
+
+Scraping berjalan sekali sehari, sehingga lowongan masuk **berkelompok** —
+terukur 269 lowongan dalam satu jam, lalu nol selama berjam-jam. Kalau
+notifikasi dijadwalkan beberapa jam setelah scraping, jendelanya memang berisi.
+Kalau dijadwalkan sebelum scraping hari itu selesai, isinya hanya sisa kemarin
+— dan bisa kosong bila kemarin pun tidak ada yang baru.
+
+Saat terjadwal, kosong berarti **diam** — itu perilaku yang benar untuk
+notifikasi. Saat manual, pakai `--manual --chat-id <id>` supaya dapat pesan
+penjelasan.
 
 ## Aturan yang dipegang
 

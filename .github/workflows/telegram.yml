@@ -53,10 +53,14 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_DAILY_LIMIT: ${{ vars.TELEGRAM_DAILY_LIMIT || '10' }}
-        # `--days 2` memberi kelonggaran bila scraping hari ini telat: lowongan
-        # yang masuk kemarin tetap terkirim hari ini, dan penanda
-        # `telegram_sent` mencegah yang sama terkirim dua kali.
-        run: python -m telegram_bot notify --days 2
+        # `--jam 24` berarti lowongan yang masuk dalam 24 jam terakhir. Untuk
+        # pelanggan yang sudah pernah menerima, jendela sesungguhnya lebih
+        # sempit: sejak kiriman terakhir mereka. Jadi jadwal yang diubah-ubah
+        # tetap mengirim rentang bersambung, tanpa lowongan terlewat.
+        #
+        # Tanpa `--manual`, eksekusi terjadwal yang tidak menemukan apa pun
+        # akan diam — itu perilaku yang benar untuk notifikasi.
+        run: python -m telegram_bot notify --jam 24
 
       - name: Ringkas hasil
         if: always()

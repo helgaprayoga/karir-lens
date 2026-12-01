@@ -330,23 +330,38 @@ def newest(limit: int = 6) -> list[dict]:
     return [_shape(row, sumber) for row in (hasil.data or [])]
 
 
-def recent_since(days: int = 1, limit: int = 500) -> list[dict]:
-    """Lowongan yang masuk dalam ``days`` hari terakhir, terbaru lebih dulu.
+def recent_since(jam: int = 24, limit: int = 500) -> list[dict]:
+    """Lowongan yang **terbit** dalam ``jam`` jam terakhir, terbaru lebih dulu.
 
-    Dipakai notifikasi Telegram. Dasar penyaringannya ``scraped_at``, bukan
-    ``posted_at``: yang perlu dikirim adalah yang **baru masuk ke KarirLens**,
-    dan sumber luar sering tidak mencantumkan tanggal tayang. Memakai
-    ``posted_at`` akan melewatkan setiap lowongan tanpa tanggal.
+    **Dasarnya ``posted_at``, bukan ``scraped_at``.** ``scraped_at`` adalah
+    kapan KarirLens mengambil baris itu, dan pipeline berjalan dengan
+    ``--replace`` yang mengambil ulang seluruh daftar — sehingga
+    ``scraped_at`` di-refresh untuk setiap baris yang ditemukan, termasuk
+    lowongan berumur berbulan-bulan.
+
+    Terukur pada 1 Des 2026: 269 baris ber-``scraped_at`` kurang dari 6 jam,
+    tetapi hanya **63** yang benar-benar terbit hari itu; 138 di antaranya
+    berumur lebih dari 30 hari. Memakai ``scraped_at`` membuat notifikasi
+    mengirim lowongan lama sebagai "baru".
+
+    ``posted_at`` adalah tanggal yang juga dipakai katalog web, sehingga
+    pengguna melihat angka yang sama di kedua tempat.
+
+    Lowongan tanpa ``posted_at`` tidak ikut — pada data 1 Des 2026 tidak ada
+    satu pun baris seperti itu (0 dari 1000), dan menyertakannya lewat ``or_``
+    berarti setiap eksekusi mengirim semua baris tanpa tanggal berulang kali.
+    Kalau nanti ada sumber yang tidak mencantumkan tanggal, aturan itu perlu
+    ditinjau ulang, bukan diasumsikan.
     """
     from datetime import datetime, timedelta, timezone
 
-    batas = datetime.now(timezone.utc) - timedelta(days=days)
+    batas = datetime.now(timezone.utc) - timedelta(hours=jam)
     hasil = (
         _client()
         .table(TABLE)
         .select("*")
-        .gte("scraped_at", batas.isoformat())
-        .order("scraped_at", desc=True)
+        .gte("posted_at", batas.isoformat())
+        .order("posted_at", desc=True)
         .limit(limit)
         .execute()
     )

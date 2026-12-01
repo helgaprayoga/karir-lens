@@ -39,13 +39,13 @@ def daftar(chat_id: int, username: str | None, display_name: str | None, *,
     if lama is not None and not lama.get("is_active", True):
         repository.set_active(chat_id, True)
 
-    return messages.WELCOME.format(limit=limit)
+    return messages.sambutan(limit=limit)
 
 
 def berhenti(chat_id: int) -> str:
     """``/stop``: hentikan notifikasi tanpa menghapus preferensi."""
     if repository.find_subscriber(chat_id) is None:
-        return "Anda belum terdaftar. Kirim /start untuk mulai."
+        return messages.BELUM_DAFTAR
     repository.set_active(chat_id, False)
     return messages.STOP
 
@@ -77,7 +77,7 @@ def ubah_preferensi(chat_id: int, teks: str) -> str:
             "sources": [],
         }
         repository.save_preferences(chat_id, **kosong)
-        return "<b>Preferensi dikosongkan.</b>\n\nKriteria kosong berarti tidak menyaring — Anda akan menerima semua lowongan."
+        return messages.PREFERENSI_DIHAPUS
 
     if not hasil.ok:
         return "<b>Belum bisa disimpan.</b>\n\n" + "\n".join(f"• {pesan}" for pesan in hasil.errors)
@@ -125,15 +125,11 @@ def skill_terkonfirmasi(chat_id: int) -> list[str]:
 def lihat_skill(chat_id: int) -> str:
     langganan = repository.find_subscriber(chat_id) or {}
     if not langganan.get("user_id"):
-        return (
-            "Belum ada skill tersimpan.\n\n"
-            "Kirim /cv lalu unggah berkas CV Anda, atau tautkan akun web dengan "
-            "<code>/tautkan email password</code>."
-        )
+        return messages.BELUM_TAUT
 
     skill = skill_terkonfirmasi(chat_id)
     if not skill:
-        return "Belum ada skill terkonfirmasi. Kirim /cv untuk mengunggah CV."
+        return messages.BELUM_ADA_SKILL
 
     baris = "\n".join(f"• {nama}" for nama in skill)
     return (
@@ -146,7 +142,7 @@ def hapus_skill(chat_id: int, nama: str) -> str:
     langganan = repository.find_subscriber(chat_id) or {}
     user_id = langganan.get("user_id")
     if not user_id:
-        return "Belum ada skill tersimpan."
+        return messages.BELUM_ADA_SKILL
 
     from app.profile import service as profile_service
 
@@ -211,15 +207,11 @@ def konfirmasi_skill(chat_id: int, pilihan: str) -> str:
     langganan = repository.find_subscriber(chat_id) or {}
     user_id = langganan.get("user_id")
     if not user_id:
-        return (
-            "Langkah terakhir butuh akun web.\n\n"
-            "Daftar di situs lalu tautkan: <code>/tautkan email password</code>.\n"
-            "Skill hanya disimpan atas nama akun, supaya rekomendasinya ikut akun Anda."
-        )
+        return messages.KONFIRMASI_BUTUH_AKUN
 
     kandidat = repository.find_candidates(chat_id)
     if not kandidat:
-        return "Tidak ada kandidat skill. Kirim /cv lalu unggah CV Anda."
+        return messages.BELUM_ADA_SKILL
 
     teks = str(pilihan or "").strip().lower()
     if teks in {"semua", "all"}:
@@ -293,14 +285,14 @@ def cari_lowongan(chat_id: int, kata: str, *, batas: int = 5) -> tuple[str, list
 
     if not items:
         return (
-            f"Tidak ada lowongan yang cocok dengan <b>{_escape(kata)}</b>.\n\n"
+            f"Tidak ada lowongan yang cocok dengan <b>{messages.escape(kata)}</b>.\n\n"
             "Coba kata yang lebih umum, atau kirim /cari tanpa kata untuk "
             "melihat hasil sesuai kriteria Anda.",
             [],
         )
 
     pembuka = (
-        f"<b>{total} lowongan</b> cocok dengan “{_escape(kata)}”.\n"
+        f"<b>{total} lowongan</b> cocok dengan “{messages.escape(kata)}”.\n"
         f"Menampilkan {len(items)} teratas."
     )
     return pembuka, items
@@ -315,14 +307,7 @@ def _pratinjau(chat_id: int, *, batas: int) -> tuple[str, list[dict]]:
     skill = skill_terkonfirmasi(chat_id)
 
     if not preferensi and not skill:
-        return (
-            "Belum ada kriteria. Notifikasi saat ini mengirim <b>semua</b> "
-            "lowongan baru.\n\n"
-            "Atur dengan /preferensi kata kunci: backend, atau unggah CV lewat "
-            "/cv.\n\n"
-            "Untuk mencari sesuatu sekarang, tulis misalnya /cari backend.",
-            [],
-        )
+        return messages.PREFERENSI_KOSONG, []
 
     lowongan = jobs_service.lowongan_terbaru(days=2)
     sudah = repository.sent_job_ids(chat_id)
@@ -355,49 +340,102 @@ def _pratinjau(chat_id: int, *, batas: int) -> tuple[str, list[dict]]:
     )
 
 
-def _escape(nilai) -> str:
-    teks = str(nilai or "")
-    return teks.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def kirim_notifikasi(klien, *, limit: int, hari: int = 1) -> dict:
+def kirim_notifikasi(
+    klien,
+    *,
+    limit: int,
+    jam: int = 24,
+    abaikan_batas: bool = False,
+    batas_total: int = 150,
+) -> dict:
     """Kirim lowongan baru ke seluruh pelanggan aktif.
 
-    Kembalian berupa ringkasan untuk dicetak ke log Actions: berapa pelanggan,
-    berapa pesan terkirim, berapa gagal.
+    **Jendela waktu, bukan hari kalender.** Lowongan yang dikirim adalah yang
+    terbit **setelah kiriman terakhir ke chat itu**, dibatasi paling jauh
+    ``jam`` ke belakang. Dengan begitu:
 
-    **Kenapa ``hari`` dibatasi.** Tanpa jendela waktu, eksekusi pertama akan
-    menyapu seluruh katalog (900+ lowongan) dan mengirim pesan sebanyak itu.
-    Jendela 1 hari berarti hanya yang benar-benar baru.
+    - Jadwal pukul 07:00 mengirim lowongan sejak 07:00 kemarin sampai 07:00
+      hari ini — bukan hanya 00:00–07:00.
+    - Jadwal yang diubah-ubah (07:00, lalu 21:00) tetap mengirim rentang yang
+      bersambung; tidak ada lowongan yang terlewat maupun terkirim dua kali.
+
+    ``sent_ids`` tetap dipakai sebagai pengaman terakhir: kalau jendela
+    tumpang tindih, lowongan yang sudah pernah dikirim tidak dikirim lagi.
+
+    ``abaikan_batas`` mematikan batas harian per pelanggan. Disediakan **hanya**
+    untuk pengujian manual (``--abaikan-batas``): tanpa itu, sekali menerima
+    10 notifikasi, eksekusi berikutnya pada hari yang sama akan diam, dan itu
+    terlihat seperti bot rusak.
+
+    ``batas_total`` membatasi jumlah pesan dalam **satu eksekusi**, lintas
+    pelanggan. ``limit`` hanya membatasi per pelanggan; tanpa batas total, 100
+    pelanggan berarti 1000 pesan berturut-turut dan Telegram membalas 429
+    lalu memblokir bot untuk sementara. Pelanggan yang belum terlayani akan
+    mendapatkannya pada eksekusi berikutnya, karena ``sent_ids`` membuat
+    pengiriman bersifat melanjutkan.
+
+    Kembalian berupa ringkasan untuk dicetak ke log Actions.
     """
     from app.jobs import service as jobs_service
 
     pelanggan = repository.active_subscribers()
     if not pelanggan:
         logger.info("Notifikasi: tidak ada pelanggan aktif.")
-        return {"subscribers": 0, "sent": 0, "failed": 0, "jobs": 0}
+        return {"subscribers": 0, "sent": 0, "failed": 0, "jobs": 0, "kosong": True}
 
-    lowongan = jobs_service.lowongan_terbaru(days=hari)
-    logger.info("Notifikasi: %d lowongan dalam %d hari terakhir.", len(lowongan), hari)
+    # Kandidat diambil sekali untuk semua pelanggan, memakai jendela terlebar.
+    # Penyaringan per pelanggan memakai batas waktunya sendiri di bawah.
+    lowongan = jobs_service.lowongan_terbaru(jam=jam)
+    logger.info("Notifikasi: %d lowongan terbit dalam %d jam terakhir.", len(lowongan), jam)
 
     terkirim = 0
     gagal = 0
+    ada_yang_kirim = False
+    dipotong = False
 
     for langganan in pelanggan:
         chat_id = langganan["chat_id"]
+
+        if terkirim >= batas_total:
+            # Kuota eksekusi habis. Pelanggan berikutnya dilayani pada eksekusi
+            # selanjutnya; `sent_ids` membuat pengiriman bersifat melanjutkan.
+            dipotong = True
+            logger.warning(
+                "Batas total %d pesan per eksekusi tercapai; pelanggan berikutnya "
+                "dilayani pada eksekusi selanjutnya.",
+                batas_total,
+            )
+            break
+
         try:
             sudah = repository.sent_job_ids(chat_id)
-            terkirim_hari_ini = repository.count_sent_today(chat_id)
-            sisa_jatah = max(0, limit - terkirim_hari_ini)
-            if sisa_jatah == 0:
-                # Batas harian sudah terpakai (mis. dispatch pagi lalu jadwal
-                # cadangan di hari yang sama). Berhenti tanpa mengirim apa pun.
-                continue
 
-            # Skill ikut menyaring: kata kunci dan skill digabung dengan OR,
-            # lihat ``matching.istilah_pencarian``.
+            if not abaikan_batas:
+                terpakai = repository.count_sent_today(chat_id)
+                sisa_jatah = max(0, limit - terpakai)
+                if sisa_jatah == 0:
+                    logger.info(
+                        "Chat %s: batas %d/24 jam sudah terpakai, dilewati.", chat_id, limit
+                    )
+                    continue
+            else:
+                sisa_jatah = limit
+
+            # Batasi juga oleh sisa kuota total eksekusi ini. Bila kuota
+            # memotong jatah, catat sekarang: pelanggan ini kehilangan
+            # sebagian hasilnya.
+            sisa_kuota = batas_total - terkirim
+            if sisa_jatah > sisa_kuota:
+                sisa_jatah = sisa_kuota
+                dipotong = True
+
+            # Awal jendela: kiriman terakhir ke chat ini. Pelanggan baru
+            # memakai seluruh jendela.
+            awal = repository.terakhir_kirim(chat_id)
+            kandidat = _sejak(lowongan, awal) if awal else lowongan
+
             cocok = matching.saring(
-                lowongan,
+                kandidat,
                 langganan.get("preferences"),
                 skills=skill_terkonfirmasi(chat_id),
                 sent_ids=sudah,
@@ -407,11 +445,19 @@ def kirim_notifikasi(klien, *, limit: int, hari: int = 1) -> dict:
             if not pilihan:
                 continue
 
+            # Pembuka lebih dulu, supaya daftar di bawahnya punya konteks.
+            klien.send_message(
+                chat_id,
+                messages.header_notifikasi(len(pilihan), sejak_jam=jam),
+                parse_mode="HTML",
+            )
+
             for job in pilihan:
                 klien.send_message(chat_id, messages.format_job(job), parse_mode="HTML")
                 terkirim += 1
 
             repository.mark_sent(chat_id, [job["id"] for job in pilihan])
+            ada_yang_kirim = True
         except Exception as galat:  # noqa: BLE001 - satu penerima gagal tidak boleh menghentikan sisanya
             gagal += 1
             logger.warning(
@@ -423,12 +469,56 @@ def kirim_notifikasi(klien, *, limit: int, hari: int = 1) -> dict:
         "sent": terkirim,
         "failed": gagal,
         "jobs": len(lowongan),
+        "kosong": not ada_yang_kirim,
+        "dipotong": dipotong,
     }
     logger.info(
         "Notifikasi selesai: %d pelanggan, %d pesan terkirim, %d gagal.",
         ringkasan["subscribers"], ringkasan["sent"], ringkasan["failed"],
     )
     return ringkasan
+
+
+def _sejak(lowongan: list[dict], awal: str) -> list[dict]:
+    """Lowongan yang **terbit** setelah ``awal`` (string ISO).
+
+    Memakai ``posted_at``, bukan ``scraped_at``: yang dimaksud "baru" adalah
+    kapan lowongan itu terbit di sumbernya, bukan kapan KarirLens mengambilnya.
+    Pipeline ``--replace`` menyegarkan ``scraped_at`` untuk seluruh daftar,
+    termasuk lowongan berumur berbulan-bulan.
+
+    Perbandingan memakai ``datetime``, bukan teks ISO: bentuknya bisa berbeda
+    (``+00:00`` vs ``Z``) dan perbandingan teks akan salah pada kasus itu.
+    """
+    from datetime import datetime, timezone
+
+    try:
+        batas = datetime.fromisoformat(str(awal).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return lowongan
+
+    if batas.tzinfo is None:
+        batas = batas.replace(tzinfo=timezone.utc)
+
+    hasil = []
+    for job in lowongan:
+        teks = job.get("posted_at")
+        if not teks:
+            # Tanpa tanggal terbit, tidak ada dasar menyaring; ikutkan dan
+            # biarkan `sent_ids` yang mencegah duplikat.
+            hasil.append(job)
+            continue
+        try:
+            waktu = datetime.fromisoformat(str(teks).replace("Z", "+00:00"))
+        except ValueError:
+            hasil.append(job)
+            continue
+        if waktu.tzinfo is None:
+            waktu = waktu.replace(tzinfo=timezone.utc)
+        if waktu > batas:
+            hasil.append(job)
+
+    return hasil
 
 
 def _mimetype(nama: str) -> str:

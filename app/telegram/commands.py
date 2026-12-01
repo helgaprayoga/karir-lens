@@ -102,7 +102,7 @@ def _tangani_perintah(nama: str, argumen: str, chat: dict, chat_id: int,
         return service.daftar(chat_id, username, display, limit=limit)
 
     if nama in {"bantuan", "help"}:
-        return messages.HELP
+        return messages.bantuan()
 
     if nama in {"cari", "search"}:
         # Pencarian langsung: pembuka, lalu satu pesan per lowongan.

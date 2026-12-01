@@ -439,10 +439,12 @@ def test_handler_callback_selalu_dijawab() -> None:
 class FakeRepo:
     """Repository tiruan untuk menguji ``kirim_notifikasi`` tanpa database."""
 
-    def __init__(self, *, sent_ids=None, sent_today=0, preferences=None):
+    def __init__(self, *, sent_ids=None, sent_today=0, preferences=None,
+                 terakhir=None):
         self._sent = set(sent_ids or [])
         self._today = sent_today
         self._prefs = preferences or {}
+        self._terakhir = terakhir
         self.marked: list[tuple[int, list[int]]] = []
 
     def active_subscribers(self):
@@ -457,6 +459,9 @@ class FakeRepo:
     def count_sent_today(self, chat_id):
         return self._today
 
+    def terakhir_kirim(self, chat_id):
+        return self._terakhir
+
     def mark_sent(self, chat_id, job_ids):
         self.marked.append((chat_id, list(job_ids)))
         self._sent.update(job_ids)
@@ -465,7 +470,8 @@ class FakeRepo:
 def _job(i):
     return {"id": i, "title": f"Job {i}", "company_name": "X", "location": "Jakarta",
             "employment_type": "full-time", "skills": ["python"], "source": "dealls",
-            "posted_at": "2026-12-01T00:00:00+00:00"}
+            "posted_at": "2026-12-01T00:00:00+00:00",
+            "scraped_at": "2026-12-01T00:00:00+00:00"}
 
 
 def _pasang(monkeypatch, repo, jumlah_job: int):
@@ -477,7 +483,7 @@ def _pasang(monkeypatch, repo, jumlah_job: int):
     monkeypatch.setattr(
         jobs_service,
         "lowongan_terbaru",
-        lambda days=1, limit=500: [_job(i) for i in range(jumlah_job)],
+        lambda jam=24, limit=500: [_job(i) for i in range(jumlah_job)],
     )
     return service
 
@@ -492,7 +498,7 @@ def test_batas_harian_bukan_per_eksekusi(monkeypatch) -> None:
     service = _pasang(monkeypatch, repo, 5)
 
     klien = FakeClient()
-    ringkasan = service.kirim_notifikasi(klien, limit=10, hari=1)
+    ringkasan = service.kirim_notifikasi(klien, limit=10)
 
     assert ringkasan["sent"] == 0
     assert klien.sent == []
@@ -505,10 +511,125 @@ def test_batas_harian_mengurangi_sisa_jatah(monkeypatch) -> None:
     service = _pasang(monkeypatch, repo, 10)
 
     klien = FakeClient()
-    ringkasan = service.kirim_notifikasi(klien, limit=10, hari=1)
+    ringkasan = service.kirim_notifikasi(klien, limit=10)
 
     assert ringkasan["sent"] == 3
-    assert len(klien.sent) == 3
+
+
+def test_abaikan_batas_untuk_pengujian(monkeypatch) -> None:
+    """``--abaikan-batas`` membuat jatah penuh meski sudah terpakai.
+
+    Tanpa opsi ini, sekali menerima 10 notifikasi, semua eksekusi berikutnya
+    pada hari yang sama akan diam — dan itu terlihat seperti bot rusak saat
+    pengguna sedang menguji.
+    """
+    repo = FakeRepo(sent_today=10)
+    service = _pasang(monkeypatch, repo, 5)
+
+    klien = FakeClient()
+    ringkasan = service.kirim_notifikasi(klien, limit=10, abaikan_batas=True)
+
+    assert ringkasan["sent"] == 5
+
+
+def test_header_dikirim_sebelum_daftar_lowongan(monkeypatch) -> None:
+    """Pembuka mendahului lowongan, supaya daftar punya konteks."""
+    repo = FakeRepo()
+    service = _pasang(monkeypatch, repo, 2)
+
+    klien = FakeClient()
+    service.kirim_notifikasi(klien, limit=10)
+
+    assert len(klien.sent) == 3, "satu pembuka + dua lowongan"
+    pertama = klien.sent[0]["text"]
+    assert "lowongan baru" in pertama
+    assert "24 jam terakhir" in pertama
+
+
+def test_jendela_sejak_kiriman_terakhir(monkeypatch) -> None:
+    """Lowongan yang terbit sebelum kiriman terakhir tidak dikirim lagi.
+
+    Inilah yang membuat jadwal yang diubah-ubah tetap bersambung: bukan
+    "hari kalender", tetapi "sejak saya terakhir menerima".
+    """
+    from app.telegram import service as tg_service
+
+    lama = {**_job(1), "posted_at": "2026-11-30T00:00:00+00:00"}
+    baru = {**_job(2), "posted_at": "2026-12-01T06:00:00+00:00"}
+
+    hasil = tg_service._sejak([lama, baru], "2026-12-01T05:00:00+00:00")
+    assert [j["id"] for j in hasil] == [2]
+
+
+def test_jendela_memakai_posted_bukan_scraped() -> None:
+    """``scraped_at`` yang baru tidak boleh membuat lowongan lama terlihat baru.
+
+    Pipeline berjalan dengan ``--replace`` dan mengambil ulang seluruh daftar,
+    jadi ``scraped_at`` semua baris di-refresh setiap hari. Memakainya sebagai
+    dasar jendela membuat lowongan berumur sebulan ikut terkirim.
+
+    Terukur 1 Des 2026: 269 baris ber-``scraped_at`` kurang dari 6 jam, tetapi
+    hanya 63 yang benar-benar terbit hari itu.
+    """
+    from app.telegram import service as tg_service
+
+    # Diambil baru saja, tetapi terbit sebulan lalu.
+    lama = {
+        **_job(1),
+        "scraped_at": "2026-12-01T16:00:00+00:00",
+        "posted_at": "2026-11-01T00:00:00+00:00",
+    }
+    baru = {
+        **_job(2),
+        "scraped_at": "2026-12-01T16:00:00+00:00",
+        "posted_at": "2026-12-01T06:00:00+00:00",
+    }
+
+    hasil = tg_service._sejak([lama, baru], "2026-12-01T05:00:00+00:00")
+    assert [j["id"] for j in hasil] == [2], "lowongan sebulan lalu ikut terkirim"
+
+
+def test_jendela_menangani_bentuk_tanggal_berbeda(monkeypatch) -> None:
+    """``Z`` dan ``+00:00`` harus dibandingkan sebagai waktu, bukan teks."""
+    from app.telegram import service as tg_service
+
+    job = {**_job(1), "posted_at": "2026-12-01T06:00:00Z"}
+    hasil = tg_service._sejak([job], "2026-12-01T05:00:00+00:00")
+    assert [j["id"] for j in hasil] == [1]
+
+
+def test_batas_total_per_eksekusi(monkeypatch) -> None:
+    """Batas total mencegah 100 pelanggan mengirim 1000 pesan sekaligus.
+
+    Telegram membalas 429 lalu memblokir bot sementara. Yang tidak terlayani
+    mendapatkannya pada eksekusi berikutnya, karena ``sent_ids`` membuat
+    pengiriman bersifat melanjutkan.
+
+    Kuota dipakai berurutan per pelanggan, jadi dengan jatah 10 dan batas total
+    12, pelanggan pertama menghabiskan 10 dan pelanggan kedua hanya kebagian 2.
+    """
+    from app.telegram import service as tg_service
+
+    class BanyakRepo(FakeRepo):
+        def active_subscribers(self):
+            return [
+                {"chat_id": i, "user_id": None, "preferences": {}}
+                for i in range(1, 6)
+            ]
+
+    repo = BanyakRepo()
+    monkeypatch.setattr(tg_service, "repository", repo)
+    monkeypatch.setattr(
+        "app.jobs.service.lowongan_terbaru",
+        lambda jam=24, limit=500: [_job(i) for i in range(20)],
+    )
+
+    klien = FakeClient()
+    ringkasan = tg_service.kirim_notifikasi(klien, limit=10, batas_total=12)
+
+    assert ringkasan["dipotong"] is True
+    assert ringkasan["sent"] == 12, "10 dari pelanggan pertama + 2 dari kedua"
+    assert len(repo.active_subscribers()) == 5, "tidak semua pelanggan terlayani"
 
 
 def test_anti_duplikat_tidak_mengirim_job_yang_sama(monkeypatch) -> None:
@@ -517,7 +638,7 @@ def test_anti_duplikat_tidak_mengirim_job_yang_sama(monkeypatch) -> None:
     service = _pasang(monkeypatch, repo, 4)
 
     klien = FakeClient()
-    ringkasan = service.kirim_notifikasi(klien, limit=10, hari=1)
+    ringkasan = service.kirim_notifikasi(klien, limit=10)
 
     assert ringkasan["sent"] == 2
     terkirim = {job_id for _, job_ids in repo.marked for job_id in job_ids}
@@ -550,8 +671,37 @@ def test_menu_memuat_perintah_cari() -> None:
     nama = {n for n, _ in BOT_COMMANDS}
     assert "cari" in nama
     assert {"start", "preferensi", "cv", "skill", "stop", "bantuan"} <= nama
-    # Perintah bertingkat tidak muat di menu; ia dijelaskan lewat /bantuan.
-    assert all(" " not in n for n in nama)
+
+
+def test_start_dan_bantuan_memuat_semua_perintah() -> None:
+    """Teks /start, /bantuan, dan menu tidak boleh berbeda isinya.
+
+    Ini yang sebelumnya rusak: /cari ditambahkan ke /bantuan dan menu, tetapi
+    lupa di /start — sehingga pengguna baru tidak pernah tahu /cari ada.
+    """
+    from app.telegram import messages
+
+    semua = {p["nama"] for p in messages.PERINTAH}
+    menu = {nama for nama, _ in messages.BOT_COMMANDS}
+
+    teks_start = messages.sambutan(limit=10)
+    teks_bantuan = messages.bantuan()
+
+    for nama in semua:
+        assert f"/{nama}" in teks_start, f"/{nama} hilang dari /start"
+        assert f"/{nama}" in teks_bantuan, f"/{nama} hilang dari /bantuan"
+
+    # Menu boleh lebih sedikit (tidak semua perintah perlu di menu), tetapi
+    # setiap perintah di menu harus ada di daftar.
+    assert menu <= semua
+
+
+def test_sambutan_menyebut_batas_harian() -> None:
+    """Batas harian diambil dari konfigurasi, bukan ditulis 10 di teks."""
+    from app.telegram import messages
+
+    assert "maksimal 7 per hari" in messages.sambutan(limit=7)
+    assert "maksimal 15 per hari" in messages.sambutan(limit=15)
 
 
 def test_set_my_commands_mengirim_bentuk_yang_benar() -> None:

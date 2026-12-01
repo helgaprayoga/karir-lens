@@ -56,7 +56,7 @@ def cmd_notify(args) -> int:
 
     from core.config import Settings
     from core.external.telegram import Telegram, TelegramError
-    from app.telegram import service
+    from app.telegram import messages, service
 
     settings = Settings.from_env()
     klien = Telegram(settings.telegram_bot_token)
@@ -65,7 +65,8 @@ def cmd_notify(args) -> int:
         ringkasan = service.kirim_notifikasi(
             klien,
             limit=settings.telegram_daily_limit,
-            hari=args.days,
+            jam=args.jam,
+            abaikan_batas=args.abaikan_batas,
         )
     except TelegramError as galat:
         print(f"GAGAL: {galat}", file=sys.stderr)
@@ -78,6 +79,30 @@ def cmd_notify(args) -> int:
         f"{ringkasan['failed']} gagal, "
         f"{ringkasan['jobs']} lowongan diperiksa."
     )
+
+    if ringkasan["sent"] == 0:
+        # Saat dijalankan manual, diam terlihat seperti bot rusak. Saat
+        # terjadwal, diam adalah perilaku yang benar — tidak ada yang perlu
+        # dikabarkan.
+        alasan = (
+            "batas 24 jam sudah terpakai (pakai --abaikan-batas untuk menguji)"
+            if not args.abaikan_batas
+            else f"tidak ada lowongan cocok dalam {args.jam} jam terakhir"
+        )
+        print(f"Tidak ada pesan dikirim: {alasan}")
+
+        if args.manual and args.chat_id:
+            try:
+                klien.send_message(
+                    args.chat_id,
+                    messages.tidak_ada_lowongan(sejak_jam=args.jam)
+                    + f"\n\n<i>Alasan: {alasan}.</i>",
+                    parse_mode="HTML",
+                )
+                print(f"Pesan penjelasan dikirim ke chat {args.chat_id}.")
+            except TelegramError as galat:
+                print(f"Gagal mengirim penjelasan: {galat}", file=sys.stderr)
+
     return 0 if ringkasan["failed"] == 0 else 1
 
 
@@ -151,10 +176,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     notify = sub.add_parser("notify", help="Kirim notifikasi ke pelanggan aktif.")
     notify.add_argument(
-        "--days",
+        "--jam",
         type=int,
-        default=1,
-        help="Jendela lowongan baru dalam hari (bawaan 1: hanya yang masuk kemarin).",
+        default=24,
+        help="Jendela lowongan baru dalam jam (bawaan 24). Untuk pelanggan yang "
+             "sudah pernah menerima, jendela sesungguhnya adalah sejak kiriman "
+             "terakhir mereka.",
+    )
+    notify.add_argument(
+        "--abaikan-batas",
+        action="store_true",
+        help="Abaikan batas harian. Hanya untuk pengujian: tanpa ini, sekali "
+             "menerima 10 notifikasi, eksekusi berikutnya pada hari yang sama "
+             "tidak mengirim apa pun.",
+    )
+    notify.add_argument(
+        "--manual",
+        action="store_true",
+        help="Tandai sebagai eksekusi manual: kirim pesan penjelasan bila tidak "
+             "ada lowongan, alih-alih diam.",
+    )
+    notify.add_argument(
+        "--chat-id",
+        type=int,
+        default=None,
+        help="Chat yang diberi pesan penjelasan saat --manual dan tidak ada hasil.",
     )
     notify.set_defaults(func=cmd_notify)
 
