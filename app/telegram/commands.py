@@ -79,11 +79,20 @@ def handle_update(update: dict, klien, *, limit: int) -> list[dict]:
         ]
 
     balasan = _tangani_perintah(nama, argumen, chat, chat_id, klien, limit=limit)
-    return [{"chat_id": chat_id, "text": balasan, "parse_mode": "HTML"}] if balasan else []
+    if balasan is None:
+        return []
+
+    # `/cari` mengembalikan beberapa pesan (pembuka + satu per lowongan), jadi
+    # bentuknya list. Perintah lain mengembalikan satu string.
+    if isinstance(balasan, list):
+        return balasan
+
+    return [{"chat_id": chat_id, "text": balasan, "parse_mode": "HTML"}]
 
 
 def _tangani_perintah(nama: str, argumen: str, chat: dict, chat_id: int,
-                      klien, *, limit: int) -> str | None:
+                      klien, *, limit: int):
+    """Kembalikan teks balasan, daftar balasan, atau ``None``."""
     username = chat.get("username")
     display = " ".join(
         filter(None, [chat.get("first_name"), chat.get("last_name")])
@@ -94,6 +103,20 @@ def _tangani_perintah(nama: str, argumen: str, chat: dict, chat_id: int,
 
     if nama in {"bantuan", "help"}:
         return messages.HELP
+
+    if nama in {"cari", "search"}:
+        # Pencarian langsung: pembuka, lalu satu pesan per lowongan.
+        pembuka, items = service.cari_lowongan(chat_id, argumen)
+        balasan = [{"chat_id": chat_id, "text": pembuka, "parse_mode": "HTML"}]
+        balasan.extend(
+            {
+                "chat_id": chat_id,
+                "text": messages.format_job(job),
+                "parse_mode": "HTML",
+            }
+            for job in items
+        )
+        return balasan
 
     if nama in {"stop", "berhenti"}:
         return service.berhenti(chat_id)

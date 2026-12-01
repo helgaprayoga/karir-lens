@@ -112,6 +112,36 @@ def cmd_webhook(args) -> int:
     return 0
 
 
+def cmd_menu(args) -> int:
+    """Kelola menu perintah yang muncul saat pengguna mengetik ``/``."""
+    _siapkan()
+
+    from core.config import Settings
+    from core.external.telegram import Telegram, TelegramError
+    from app.telegram.messages import BOT_COMMANDS
+
+    settings = Settings.from_env()
+    klien = Telegram(settings.telegram_bot_token)
+
+    try:
+        if args.action == "set":
+            klien.set_my_commands(BOT_COMMANDS)
+            print(f"{len(BOT_COMMANDS)} perintah didaftarkan:")
+            for nama, deskripsi in BOT_COMMANDS:
+                print(f"  /{nama:12s} {deskripsi}")
+            print("\nBuka Telegram dan ketik '/' — menunya harus muncul.")
+        else:
+            terdaftar = klien.get_my_commands()
+            if not terdaftar:
+                print("Belum ada menu perintah. Jalankan: telegram_bot menu set")
+            for item in terdaftar:
+                print(f"  /{item.get('command'):12s} {item.get('description')}")
+    except TelegramError as galat:
+        print(f"GAGAL: {galat}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m telegram_bot",
@@ -133,9 +163,13 @@ def build_parser() -> argparse.ArgumentParser:
     webhook.add_argument(
         "--url",
         default=None,
-        help="URL publik webhook, mis. https://karirlens.onrender.com/telegram/webhook",
+        help="URL publik webhook, mis. https://karir-lens.onrender.com/telegram/webhook",
     )
     webhook.set_defaults(func=cmd_webhook)
+
+    menu = sub.add_parser("menu", help="Kelola menu perintah di klien Telegram.")
+    menu.add_argument("action", choices=["set", "info"])
+    menu.set_defaults(func=cmd_menu)
 
     return parser
 

@@ -51,8 +51,10 @@ Saya mengirim lowongan baru sesuai kriteria Anda, maksimal {limit} per hari.
 
 HELP = """<b>Perintah yang tersedia</b>
 
-/start — daftar atau aktifkan kembali notifikasi
-/preferensi — lihat kriteria sekarang
+/cari — cari lowongan sekarang
+/cari backend
+/cari data analyst jakarta
+/preferensi — kriteria notifikasi harian Anda
 /preferensi kata kunci: backend, data analyst
 /preferensi lokasi: Jakarta, Bandung
 /preferensi tipe: full-time, part-time, kontrak, magang, freelance
@@ -63,9 +65,29 @@ HELP = """<b>Perintah yang tersedia</b>
 /skill — lihat skill yang tersimpan
 /skill hapus python
 /stop — berhenti menerima notifikasi
+/start — daftar atau aktifkan kembali
 
 Kriteria yang dikosongkan berarti tidak menyaring. Jadi sebelum Anda mengatur
 apa pun, notifikasi tetap datang."""
+
+
+# Menu perintah yang muncul di klien Telegram saat pengguna mengetik "/".
+# Dikirim lewat `setMyCommands`, bukan bagian dari formatter pesan.
+#
+# Batas Telegram: maksimal 100 perintah, deskripsi maksimal 256 karakter.
+# Nama perintah wajib huruf kecil, angka, dan garis bawah saja.
+#
+# Yang didaftarkan hanya perintah tingkat atas (tanpa argumen) — varian
+# `/preferensi kata kunci: …` tidak muat di menu dan tetap dijelaskan /bantuan.
+BOT_COMMANDS = (
+    ("start", "Daftar dan aktifkan notifikasi"),
+    ("cari", "Cari lowongan sekarang"),
+    ("preferensi", "Atur kriteria notifikasi harian"),
+    ("cv", "Unggah CV untuk membaca skill"),
+    ("skill", "Lihat skill tersimpan"),
+    ("stop", "Berhenti menerima notifikasi"),
+    ("bantuan", "Daftar perintah"),
+)
 
 STOP = """Notifikasi dihentikan. Preferensi Anda tetap tersimpan.
 

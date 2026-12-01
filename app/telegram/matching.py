@@ -43,11 +43,18 @@ def _token(kata_kunci: str) -> list[str]:
 
 
 def cocok_kata_kunci(job: dict, keywords: list[str] | None) -> bool:
-    """True bila salah satu kata kunci muncul di judul, skill, atau perusahaan."""
+    """True bila salah satu istilah muncul di judul, skill, atau perusahaan.
+
+    Istilah di sini mencakup **kata kunci dan skill sekaligus** — lihat
+    ``istilah_pencarian``. Pencocokan dilakukan ke judul dan perusahaan juga,
+    bukan hanya ke array skill, sehingga 31% lowongan yang tidak punya data
+    skill tetap dapat ditemukan lewat judulnya ("Backend Engineer" cocok dengan
+    istilah "backend").
+    """
     if not keywords:
         return True
 
-    # Bidang yang dicari, digabung sekali agar tidak berulang per kata kunci.
+    # Bidang yang dicari, digabung sekali agar tidak berulang per istilah.
     judul = _teks(job.get("title"))
     perusahaan = _teks(job.get("company_name"))
     skills = " ".join(_teks(s) for s in (job.get("skills") or []))
@@ -60,6 +67,36 @@ def cocok_kata_kunci(job: dict, keywords: list[str] | None) -> bool:
         if all(bagian in gabungan for bagian in token):
             return True
     return False
+
+
+def istilah_pencarian(
+    preferences: dict | None,
+    skills: list[str] | None,
+) -> list[str]:
+    """Gabungan kata kunci dengan skill, tanpa duplikat.
+
+    **Kenapa digabung, bukan dipisah.** Kata kunci dan skill menjawab
+    pertanyaan yang sama: "istilah apa yang saya cari". Yang berbeda hanya
+    asalnya — diketik pengguna, atau dibaca dari CV. Memisahkannya menjadi dua
+    dimensi dengan aturan AND membuat pelanggan yang skill-nya tidak persis
+    sama dengan kata kuncinya mendapat nol hasil.
+
+    Konsekuensi yang disengaja: keduanya **OR**. Pengguna dengan skill
+    ``python`` dan kata kunci ``data analyst`` menerima lowongan yang menyebut
+    salah satunya.
+
+    Pengguna tanpa keduanya menghasilkan list kosong, dan list kosong berarti
+    "tidak menyaring" — bukan "tidak ada hasil".
+    """
+    preferences = preferences or {}
+    gabungan: list[str] = []
+
+    for nilai in list(preferences.get("keywords") or []) + list(skills or []):
+        bersih = _teks(nilai)
+        if bersih and bersih not in gabungan:
+            gabungan.append(bersih)
+
+    return gabungan
 
 
 def cocok_lokasi(job: dict, locations: list[str] | None) -> bool:
@@ -95,16 +132,22 @@ def saring(
     jobs: list[dict],
     preferences: dict | None,
     *,
+    skills: list[str] | None = None,
     sent_ids: set[int] | None = None,
 ) -> list[dict]:
     """Lowongan yang cocok dengan preferensi dan belum pernah dikirim.
+
+    Dimensi penyaringan:
+
+    - **Istilah** (kata kunci ∪ skill): OR, salah satu cocok sudah lolos.
+    - **Lokasi**, **tipe kerja**, **sumber**: AND antar dimensi.
 
     ``sent_ids`` mencegah pengiriman ulang: tanpa itu, setiap eksekusi
     notifikasi mengirim lowongan yang sama, dan pelanggan menerima pesan
     berulang setiap hari.
     """
     preferences = preferences or {}
-    kata = preferences.get("keywords") or []
+    istilah = istilah_pencarian(preferences, skills)
     lokasi = preferences.get("locations") or []
     tipe = preferences.get("employment_types") or []
     sumber = preferences.get("sources") or []
@@ -114,7 +157,7 @@ def saring(
         job
         for job in jobs
         if job.get("id") not in sudah
-        and cocok_kata_kunci(job, kata)
+        and cocok_kata_kunci(job, istilah)
         and cocok_lokasi(job, lokasi)
         and cocok_tipe(job, tipe)
         and cocok_sumber(job, sumber)

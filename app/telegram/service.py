@@ -265,6 +265,101 @@ def tautkan_akun(chat_id: int, email: str, password: str) -> str:
 # --- notifikasi -----------------------------------------------------------
 
 
+def cari_lowongan(chat_id: int, kata: str, *, batas: int = 5) -> tuple[str, list[dict]]:
+    """``/cari``: pencarian manual, atau pratinjau kriteria bila tanpa kata.
+
+    Dua perilaku, dipilih dari ada tidaknya argumen:
+
+    - ``/cari backend`` — pencarian manual. Kata pengguna yang menentukan;
+      preferensi dan skill **tidak** diberlakukan, karena ia sedang meminta
+      hasil untuk "backend", bukan untuk gabungan kriterianya.
+    - ``/cari`` — **pratinjau**: apa yang akan dikirim notifikasi hari ini,
+      memakai preferensi + skill. Berguna untuk memeriksa apakah kriteria sudah
+      benar tanpa menunggu jadwal.
+
+    Kembalian ``(pesan_pembuka, daftar_lowongan)``. Pemisahan ini perlu karena
+    tiap lowongan dikirim sebagai pesan tersendiri — lihat ``messages.format_job``.
+    """
+    from app.jobs import service as jobs_service
+
+    kata = " ".join(str(kata or "").split())
+
+    if not kata:
+        return _pratinjau(chat_id, batas=batas)
+
+    hasil = jobs_service.search_jobs(q=kata, per_page=batas)
+    items = hasil.get("items") or []
+    total = (hasil.get("meta") or {}).get("total", len(items))
+
+    if not items:
+        return (
+            f"Tidak ada lowongan yang cocok dengan <b>{_escape(kata)}</b>.\n\n"
+            "Coba kata yang lebih umum, atau kirim /cari tanpa kata untuk "
+            "melihat hasil sesuai kriteria Anda.",
+            [],
+        )
+
+    pembuka = (
+        f"<b>{total} lowongan</b> cocok dengan “{_escape(kata)}”.\n"
+        f"Menampilkan {len(items)} teratas."
+    )
+    return pembuka, items
+
+
+def _pratinjau(chat_id: int, *, batas: int) -> tuple[str, list[dict]]:
+    """Hasil yang akan dikirim notifikasi hari ini, tanpa mengirim/mencatat."""
+    from app.jobs import service as jobs_service
+
+    langganan = repository.find_subscriber(chat_id) or {}
+    preferensi = repository.find_preferences(chat_id)
+    skill = skill_terkonfirmasi(chat_id)
+
+    if not preferensi and not skill:
+        return (
+            "Belum ada kriteria. Notifikasi saat ini mengirim <b>semua</b> "
+            "lowongan baru.\n\n"
+            "Atur dengan /preferensi kata kunci: backend, atau unggah CV lewat "
+            "/cv.\n\n"
+            "Untuk mencari sesuatu sekarang, tulis misalnya /cari backend.",
+            [],
+        )
+
+    lowongan = jobs_service.lowongan_terbaru(days=2)
+    sudah = repository.sent_job_ids(chat_id)
+    cocok = matching.saring(
+        lowongan, preferensi, skills=skill, sent_ids=sudah
+    )
+    pilihan = cocok[:batas]
+
+    istilah = matching.istilah_pencarian(preferensi, skill)
+    ringkas = []
+    if istilah:
+        ringkas.append("istilah: " + ", ".join(istilah[:6]))
+    if preferensi and preferensi.get("locations"):
+        ringkas.append("lokasi: " + ", ".join(preferensi["locations"]))
+    if preferensi and preferensi.get("employment_types"):
+        ringkas.append("tipe: " + ", ".join(preferensi["employment_types"]))
+
+    kepala = "<b>Pratinjau notifikasi</b>\n" + "\n".join(f"• {r}" for r in ringkas)
+
+    if not pilihan:
+        return (
+            kepala + "\n\nTidak ada lowongan baru yang cocok saat ini. "
+            "Coba longgarkan kriteria dengan /preferensi reset.",
+            [],
+        )
+
+    return (
+        kepala + f"\n\n<b>{len(cocok)} lowongan</b> cocok; menampilkan {len(pilihan)} teratas.",
+        pilihan,
+    )
+
+
+def _escape(nilai) -> str:
+    teks = str(nilai or "")
+    return teks.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def kirim_notifikasi(klien, *, limit: int, hari: int = 1) -> dict:
     """Kirim lowongan baru ke seluruh pelanggan aktif.
 
@@ -299,7 +394,14 @@ def kirim_notifikasi(klien, *, limit: int, hari: int = 1) -> dict:
                 # cadangan di hari yang sama). Berhenti tanpa mengirim apa pun.
                 continue
 
-            cocok = matching.saring(lowongan, langganan.get("preferences"), sent_ids=sudah)
+            # Skill ikut menyaring: kata kunci dan skill digabung dengan OR,
+            # lihat ``matching.istilah_pencarian``.
+            cocok = matching.saring(
+                lowongan,
+                langganan.get("preferences"),
+                skills=skill_terkonfirmasi(chat_id),
+                sent_ids=sudah,
+            )
             pilihan = cocok[:sisa_jatah]
 
             if not pilihan:

@@ -209,6 +209,72 @@ def test_validasi_preferensi_lama() -> None:
     assert masalah and "ngawur" in masalah[0]
 
 
+# --- Penggabungan skill dengan kata kunci --------------------------------
+
+
+def test_istilah_menggabungkan_kata_kunci_dan_skill() -> None:
+    """Kata kunci dan skill adalah dimensi yang sama: istilah yang dicari."""
+    hasil = matching.istilah_pencarian(
+        {"keywords": ["data analyst"]}, ["python", "sql"]
+    )
+    assert hasil == ["data analyst", "python", "sql"]
+
+
+def test_istilah_membuang_duplikat() -> None:
+    """Skill yang juga ditulis sebagai kata kunci tidak dihitung dua kali."""
+    hasil = matching.istilah_pencarian({"keywords": ["python"]}, ["python", "sql"])
+    assert hasil == ["python", "sql"]
+
+
+def test_istilah_kosong_berarti_tidak_menyaring() -> None:
+    """Tanpa kata kunci dan tanpa skill, semua lowongan lolos."""
+    assert matching.istilah_pencarian({}, []) == []
+    assert matching.istilah_pencarian(None, None) == []
+
+
+def test_skill_saja_sudah_menyaring_notifikasi() -> None:
+    """Inti perubahan: skill dari CV kini dipakai notifikasi harian.
+
+    Sebelumnya hanya kata kunci yang dipakai, sehingga mengunggah CV tidak
+    mengubah apa pun yang diterima pelanggan.
+    """
+    backend = {**JOB, "id": 10, "title": "Backend Engineer", "skills": ["python"]}
+    desain = {**JOB, "id": 11, "title": "Product Designer", "skills": ["figma"]}
+
+    hasil = matching.saring([backend, desain], {}, skills=["python"])
+    assert [j["id"] for j in hasil] == [10]
+
+
+def test_skill_dan_kata_kunci_digabung_dengan_atau() -> None:
+    """Skill python DAN kata kunci "designer" menerima lowongan keduanya.
+
+    Memakai AND akan memberi nol hasil: tidak ada lowongan yang sekaligus
+    meminta python dan berjudul designer. OR adalah satu-satunya arti yang
+    masuk akal untuk dua sumber istilah.
+    """
+    backend = {**JOB, "id": 20, "title": "Backend Engineer", "skills": ["python"]}
+    desain = {**JOB, "id": 21, "title": "Product Designer", "skills": ["figma"]}
+    lain = {**JOB, "id": 22, "title": "Accountant", "skills": ["excel"]}
+
+    hasil = matching.saring(
+        [backend, desain, lain],
+        {"keywords": ["designer"]},
+        skills=["python"],
+    )
+    assert {j["id"] for j in hasil} == {20, 21}
+
+
+def test_lokasi_tetap_dan_terhadap_istilah() -> None:
+    """Istilah OR di dalam dimensinya, tetapi lokasi tetap AND."""
+    jakarta = {**JOB, "id": 30, "title": "Backend Engineer", "location": "Jakarta"}
+    bandung = {**JOB, "id": 31, "title": "Backend Engineer", "location": "Bandung"}
+
+    hasil = matching.saring(
+        [jakarta, bandung], {"locations": ["jakarta"]}, skills=["python"]
+    )
+    assert [j["id"] for j in hasil] == [30]
+
+
 # --- Format pesan ---------------------------------------------------------
 
 
@@ -380,7 +446,10 @@ class FakeRepo:
         self.marked: list[tuple[int, list[int]]] = []
 
     def active_subscribers(self):
-        return [{"chat_id": 1, "preferences": self._prefs}]
+        return [{"chat_id": 1, "user_id": None, "preferences": self._prefs}]
+
+    def find_subscriber(self, chat_id):
+        return {"chat_id": chat_id, "user_id": None, "is_active": True}
 
     def sent_job_ids(self, chat_id):
         return set(self._sent)
@@ -455,7 +524,179 @@ def test_anti_duplikat_tidak_mengirim_job_yang_sama(monkeypatch) -> None:
     assert terkirim == {2, 3}
 
 
-# --- Batas arsitektur -----------------------------------------------------
+# --- Menu perintah --------------------------------------------------------
+
+
+def test_menu_perintah_valid_untuk_telegram() -> None:
+    """Nama perintah harus huruf kecil/angka/garis bawah, deskripsi ≤256.
+
+    Telegram menolak seluruh panggilan setMyCommands bila satu entri tidak sah,
+    sehingga satu salah tulis membuat menu tidak muncul sama sekali.
+    """
+    import re
+
+    from app.telegram.messages import BOT_COMMANDS
+
+    assert BOT_COMMANDS, "menu tidak boleh kosong"
+    for nama, deskripsi in BOT_COMMANDS:
+        assert re.fullmatch(r"[a-z0-9_]{1,32}", nama), f"nama tidak sah: {nama!r}"
+        assert 3 <= len(deskripsi) <= 256, f"deskripsi tidak sah: {nama}"
+
+
+def test_menu_memuat_perintah_cari() -> None:
+    """/cari adalah fitur baru dan harus muncul di menu."""
+    from app.telegram.messages import BOT_COMMANDS
+
+    nama = {n for n, _ in BOT_COMMANDS}
+    assert "cari" in nama
+    assert {"start", "preferensi", "cv", "skill", "stop", "bantuan"} <= nama
+    # Perintah bertingkat tidak muat di menu; ia dijelaskan lewat /bantuan.
+    assert all(" " not in n for n in nama)
+
+
+def test_set_my_commands_mengirim_bentuk_yang_benar() -> None:
+    """Klien membungkus daftar menjadi JSON sesuai kontrak Bot API."""
+    import json
+
+    from core.external.telegram import Telegram
+
+    terkirim = {}
+
+    class FakeSession:
+        def post(self, url, data=None, files=None, timeout=None):
+            terkirim.update(data or {})
+
+            class R:
+                status_code = 200
+
+                @staticmethod
+                def json():
+                    return {"ok": True, "result": True}
+
+            return R()
+
+    klien = Telegram("123:abc", session=FakeSession())
+    klien.set_my_commands([("cari", "Cari lowongan")])
+
+    payload = json.loads(terkirim["commands"])
+    assert payload == [{"command": "cari", "description": "Cari lowongan"}]
+
+
+# --- /cari ----------------------------------------------------------------
+
+
+def test_cari_tanpa_kata_menjadi_pratinjau(monkeypatch) -> None:
+    """``/cari`` tanpa kata mempratinjau kriteria, bukan mengajari format.
+
+    Pengguna bisa memeriksa apa yang akan dikirim notifikasi hari ini tanpa
+    menunggu jadwal — dan tanpa menambah sintaks perintah baru.
+    """
+    from app.jobs import service as jobs_service
+    from app.telegram import service
+
+    class Repo(FakeRepo):
+        def find_preferences(self, chat_id):
+            return {"chat_id": chat_id, "keywords": ["backend"],
+                    "locations": [], "employment_types": [], "sources": []}
+
+    monkeypatch.setattr(service, "repository", Repo())
+    monkeypatch.setattr(
+        jobs_service,
+        "lowongan_terbaru",
+        lambda days=2, limit=500: [
+            {"id": 1, "title": "Backend Engineer", "company_name": "X",
+             "location": "Jakarta", "employment_type": "full-time",
+             "skills": ["python"], "source": "dealls",
+             "posted_at": "2026-12-01T00:00:00+00:00"},
+        ],
+    )
+
+    pesan, items = service.cari_lowongan(1, "")
+    assert "Pratinjau" in pesan
+    assert "istilah: backend" in pesan
+    assert len(items) == 1
+
+
+def test_cari_pratinjau_tanpa_kriteria_dijelaskan(monkeypatch) -> None:
+    from app.telegram import service
+
+    class Repo(FakeRepo):
+        def find_preferences(self, chat_id):
+            return None
+
+    monkeypatch.setattr(service, "repository", Repo())
+    pesan, items = service.cari_lowongan(1, "")
+    assert items == []
+    assert "Belum ada kriteria" in pesan
+
+
+def test_cari_memakai_kata_dari_pengguna_bukan_preferensi(monkeypatch) -> None:
+    """Pencarian langsung memakai kata saat itu, bukan kriteria tersimpan.
+
+    Kalau preferensi ikut diberlakukan, `/cari backend` bisa mengembalikan
+    nol hasil karena lokasi tersimpan pengguna tidak cocok — padahal ia hanya
+    ingin mencari "backend" saat itu.
+    """
+    from app.jobs import service as jobs_service
+    from app.telegram import service
+
+    ditangkap = {}
+
+    def search_jobs(**kwargs):
+        ditangkap.update(kwargs)
+        return {
+            "items": [{"id": 1, "title": "Backend Engineer"}],
+            "meta": {"total": 1},
+        }
+
+    monkeypatch.setattr(jobs_service, "search_jobs", search_jobs)
+    pesan, items = service.cari_lowongan(1, "backend")
+
+    assert ditangkap["q"] == "backend"
+    # Preferensi tidak boleh ikut: hanya `q`, `per_page`, dan parameter bawaan.
+    assert "city" not in ditangkap or not ditangkap["city"]
+    assert len(items) == 1
+    assert "cocok" in pesan
+
+
+def test_cari_tanpa_hasil_dijelaskan(monkeypatch) -> None:
+    from app.jobs import service as jobs_service
+    from app.telegram import service
+
+    monkeypatch.setattr(
+        jobs_service,
+        "search_jobs",
+        lambda **k: {"items": [], "meta": {"total": 0}},
+    )
+    pesan, items = service.cari_lowongan(1, "tidakadayangcocok")
+    assert items == []
+    assert "Tidak ada lowongan" in pesan
+
+
+def test_cari_mengembalikan_beberapa_pesan(monkeypatch) -> None:
+    """/cari mengirim pembuka + satu pesan per lowongan."""
+    from app.jobs import service as jobs_service
+    from app.telegram import commands, service
+
+    monkeypatch.setattr(
+        jobs_service,
+        "search_jobs",
+        lambda **k: {
+            "items": [
+                {"id": 1, "title": "A", "company_name": "X"},
+                {"id": 2, "title": "B", "company_name": "Y"},
+            ],
+            "meta": {"total": 2},
+        },
+    )
+
+    balasan = commands.handle_update(update_for("/cari backend"), FakeClient(), limit=10)
+
+    assert len(balasan) == 3, "pembuka + dua lowongan"
+    assert "cocok" in balasan[0]["text"]
+    assert "A" in balasan[1]["text"]
+    assert "B" in balasan[2]["text"]
+    assert all(b["parse_mode"] == "HTML" for b in balasan)
 
 
 def test_shared_modules_tidak_menyeret_routes() -> None:

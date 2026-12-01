@@ -34,6 +34,8 @@ jadwal 22:30 bisa berjalan jauh lebih lambat saat antrean padat.
 | Perintah | Fungsi |
 |---|---|
 | `/start` | Daftar, atau aktifkan kembali setelah `/stop` |
+| `/cari backend` | Cari lowongan sekarang, tanpa menunggu jadwal |
+| `/cari data analyst jakarta` | Pencarian dengan beberapa kata |
 | `/preferensi` | Lihat kriteria sekarang |
 | `/preferensi kata kunci: backend, data analyst` | Tambah kata kunci |
 | `/preferensi lokasi: Jakarta, Bandung` | Tambah lokasi |
@@ -48,6 +50,66 @@ jadwal 22:30 bisa berjalan jauh lebih lambat saat antrean padat.
 | `/tautkan email password` | Tautkan chat ke akun web |
 | `/stop` | Hentikan notifikasi (preferensi tetap disimpan) |
 | `/bantuan` | Daftar perintah |
+
+### Preferensi vs skill
+
+Dua sumber istilah, satu dimensi penyaringan:
+
+| | Preferensi | Skill |
+|---|---|---|
+| Sumber | diketik pengguna | dibaca dari CV |
+| Tabel | `telegram_preferences` | `user_skills` |
+| Butuh akun web | tidak | ya |
+
+Aturan penyaringan notifikasi harian:
+
+```
+Istilah (kata kunci ∪ skill)  →  OR, salah satu cocok sudah lolos
+Lokasi                        →  AND
+Tipe kerja                    →  AND
+Sumber                        →  AND
+```
+
+**Kata kunci dan skill digabung, bukan dipisah.** Keduanya menjawab pertanyaan
+yang sama — "istilah apa yang saya cari" — dan hanya berbeda asalnya. Memakai
+AND akan memberi nol hasil untuk pengguna yang skill-nya tidak persis sama
+dengan kata kuncinya.
+
+Pengguna tanpa kata kunci dan tanpa skill tidak disaring sama sekali: ia
+menerima semua lowongan baru. Ini disengaja, supaya pelanggan baru langsung
+menerima sesuatu sebelum mengatur apa pun.
+
+**Pencocokan ke judul dan perusahaan, bukan hanya kolom skill.** 31% lowongan
+(301 dari 962 saat ditulis) tidak punya data skill sama sekali; mencocokkan
+hanya ke kolom itu akan membuang sepertiga katalog. "Backend Engineer" tetap
+cocok dengan istilah "backend" lewat judulnya.
+
+### `/cari`
+
+| Perintah | Arti |
+|---|---|
+| `/cari backend` | Pencarian manual. Kata itu yang menentukan; preferensi dan skill **tidak** diberlakukan. |
+| `/cari` (tanpa kata) | **Pratinjau**: apa yang akan dikirim notifikasi hari ini, memakai preferensi + skill. |
+
+Pratinjau berguna untuk memeriksa apakah kriteria sudah benar tanpa menunggu
+jam kirim, dan tanpa menambah sintaks perintah baru.
+
+### Menu perintah
+
+Menu yang muncul saat pengguna mengetik `/` di Telegram dikelola lewat
+`setMyCommands`, bukan dari webhook:
+
+```powershell
+python -m telegram_bot menu set    # daftarkan menu
+python -m telegram_bot menu info   # lihat yang terdaftar
+```
+
+Isinya (`messages.BOT_COMMANDS`) hanya perintah tingkat atas. Varian
+`/preferensi kata kunci: …` tidak muat di menu dan dijelaskan lewat `/bantuan`.
+
+Telegram menolak **seluruh** panggilan bila satu entri tidak sah — nama harus
+huruf kecil/angka/garis bawah, deskripsi ≤256 karakter. Ada tes yang menjaga
+aturan ini.
 
 Kriteria yang **kosong berarti tidak menyaring**. Pelanggan baru langsung
 menerima notifikasi sebelum mengatur apa pun.
@@ -95,6 +157,12 @@ python -m telegram_bot webhook info
 
 `info` menampilkan `pending_update_count` — bila angkanya terus bertambah,
 webhook belum berhasil dijangkau.
+
+Daftarkan menu perintah sekali setelah webhook terpasang:
+
+```powershell
+python -m telegram_bot menu set
+```
 
 ### 5. Secrets GitHub
 

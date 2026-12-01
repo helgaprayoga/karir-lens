@@ -153,6 +153,25 @@ class Telegram:
             payload["text"] = text
         return self._panggil("answerCallbackQuery", payload)
 
+    def set_my_commands(self, commands) -> dict:
+        """Daftarkan menu perintah yang muncul saat pengguna mengetik ``/``.
+
+        ``commands`` berupa pasangan ``(nama, deskripsi)``. Telegram menolak
+        nama yang memuat huruf besar atau spasi, dan deskripsi di atas 256
+        karakter — pemanggil yang bertanggung jawab atas isinya.
+        """
+        import json
+
+        payload = {
+            "commands": json.dumps(
+                [{"command": nama, "description": deskripsi} for nama, deskripsi in commands]
+            )
+        }
+        return self._panggil("setMyCommands", payload)
+
+    def get_my_commands(self) -> list:
+        return self._panggil("getMyCommands", {})
+
     def set_webhook(self, url: str, secret_token: str | None = None) -> dict:
         """Daftarkan webhook. Dipanggil sekali dari skrip, bukan per request."""
         payload: dict = {
